@@ -1,20 +1,145 @@
-# This repository
+# qits-mirror-node-daemon
 
-> Replace this file with a description of what this component is and does.
+The **node mirror** (qits-3003): a per-target, read-only git mirror of every repository on the
+platform. Workspaces, desks and agents on a target whose `gitMirror` option is on clone and fetch
+from it instead of crossing the node's link to qits-githost; pushes keep going to githost.
 
-This is a **component repository** of a qits project. It was created blank and attached to its
-project's wrapper repository as a submodule, at `components/<component>/<repository>` — the
-directory says which component it belongs to, and its name tells a reader the role it plays
-(`-service`, `-daemon`, `-frontend`, `-app`, `-cli`, `-oci`, `-javalib`/`-jslib`). The name decides
-nothing: what kind of component it is is stated in `.config/qits/repository.yml`
-(`repository: { archetype: DAEMON }`) or when it is created.
+It is a static musl GraalVM native binary, `qits-mirror-node`, shipped as the OCI image
+`registry.qits.<domain>/qits/qits-mirror-node:<version>`, and it shells out to the `git` CLI for
+everything (qits-ci-daemon's `MirrorWorktree` style). Component `qits-mirror`, beside
+qits-mirror-service, which caches npm, maven and OCI centrally; this is the per-node git half.
 
-The wrapper is the project: a repository that is not one of its `.gitmodules` entries is not part of
-the project, and reconciling the wrapper is what puts a stray one back.
+## Why it exists
 
-## Files
+Fresh workspaces on ws-proof could not provision because the estate clone from githost outlasted
+the deadline (qits-3001): one `git-upload-pack` of qits-landing-app took 227 s one evening and
+27.4 min the next morning. githost (JGit DFS) never GCs, writes no bitmaps, speaks protocol v0 only
+and advertises no `filter` (qits-3009). Every fresh slot pulled the whole estate again, and a second
+workspace on the same node pulled it again. The mirror is plain git on local disk: it is cloned once
+per node, kept current by push events, repacked with a bitmap, and serves protocol v2 and partial
+clones through `git http-backend`.
 
-- `.config/qits/repository.yml` — this repository's qits configuration: its actions and bootstrap
-  chain. It is read in-container per workspace from your branch's checkout, so editing it is an
-  ordinary commit.
-- `.gitignore` — build output and local state, per language. Add yours as the component grows.
+## How the runner uses it
+
+qits-system hands the runner, in its ack, a `nodeMirror` extension: `{git: false}`, or `{git: true,
+image, clientId, clientSecret, tokenUrl, githostUrl, eventsUrl, projectsUrl}` with the client
+commissioned for the target (idp kind `node-mirror` → `qits:agent`, no project claim, no refs). The
+runner then:
+
+1. starts `qits-system-runner-mirror-<id8>` from `image`, `--network host`, `--restart
+   unless-stopped`, ~512 MiB, the state volume `qits-system-runner-mirror-state-<id8>` at
+   `/var/lib/qits-mirror-node`, with the environment below — `QITS_MIRROR_NODE_BIND_ADDRESS` the
+   lease network's gateway and `QITS_MIRROR_NODE_PORT=47380`. Host networking because the lease
+   network is `enable_icc=false` (qits-2269): a sibling container on it could not be reached;
+2. reads the container's Docker health — the image's `HEALTHCHECK` is `qits-mirror-node probe`, which
+   is `/ready` — and probes `/ready` once from the lease network;
+3. while both say yes, writes `/run/qits-node/gitconfig` (mounted read-only into WORKSPACE, DESK and
+   AGENT leases, included from the workspace image's `/etc/qits-gitconfig`):
+
+   ```
+   [url "http://<gateway>:47380/git/"]
+   	insteadOf = https://githost.qits.<domain>/git/
+   [url "https://githost.qits.<domain>/git/"]
+   	pushInsteadOf = https://githost.qits.<domain>/git/
+   ```
+
+   and otherwise an empty file, which sends every lease back to githost within one tick.
+
+Git prefers `pushInsteadOf` for pushes, so pushes stay on githost. No credential is ever sent to the
+mirror: the workspace's credential helper answers only githost's host.
+
+## What it does
+
+- **Initial sync.** Reads every repository of every project from qits-projects (`GET
+  /projects/api/projects`, then `GET /projects/api/projects/{id}/repositories` — the doors `qits
+  projects list` and `qits repositories list --project` call) and `git clone --mirror`s each from
+  `<githostUrl>/<projectId>/<name>` into `<dataDir>/<projectId>/<name>.git`, two at a time. A clone
+  lands in a hidden sibling and is renamed into place, so a restart resumes: finished mirrors are
+  fetched, unfinished ones swept and cloned again. Each fresh clone gets one `repack -a -d -b`, so
+  it serves with a bitmap. A failed clone is retried after 30 s, doubling to 5 min.
+- **Fresh by push, never by timer.** Follows `GET <eventsUrl>/events/api/stream?names=SCMPublishCommit,
+  SCMPublishTag,SCMDeleteBranch,SCMDeleteTag` (qits checkout-daemon's client, ported: backoff 1 → 30 s,
+  60 s of silence is a drop). Each event fetches its repository (`git fetch --prune <upstream>
+  '+refs/*:refs/*'`), coalesced per repository — one in flight, one pending. The event is resolved by
+  `repoId` (`projectId`/`repoName` are null for a push to the id-addressed URL); a repository the
+  listing does not name re-reads the listing and clones what is new. **The stream never replays**, so
+  every (re)connect re-reads the listing and fetches every repository.
+- **The bearer.** `client_credentials` at `tokenUrl` with `client_secret_post` and `audience=qits-platform`
+  (qits-runner-toolkit's `Bearer`), held in memory and minted again a minute before expiry. git gets it
+  only as `http.<githostUrl>/.extraHeader` through `GIT_CONFIG_COUNT` in its environment — never in an
+  argv, never in a mirror's config. Every git child runs with `GIT_TERMINAL_PROMPT=0` and
+  `GIT_HTTP_LOW_SPEED_LIMIT=1000`/`GIT_HTTP_LOW_SPEED_TIME=300` (qits-workspace-daemon's `Provisioner`).
+- **Archived repositories.** The listing does not carry `repository.archived` (it lives in each
+  repository's own `repository.yml`), so every listed repository is mirrored. That costs disk, never
+  correctness.
+
+Every clone and fetch is logged with its duration, and every served `git-upload-pack` POST too.
+
+## Endpoints
+
+On `QITS_MIRROR_NODE_BIND_ADDRESS:QITS_MIRROR_NODE_PORT`, no authentication (it listens only where
+every lease already holds a githost read credential):
+
+| Request | Answer |
+|---|---|
+| `GET /git/<project>/<name>/info/refs?service=git-upload-pack` | the advertisement, via `git http-backend` |
+| `POST /git/<project>/<name>/git-upload-pack` | the pack, via `git http-backend` |
+| anything else under `/git/`, `git-receive-pack` included | `403` |
+| a repository the mirror does not hold | `404` — never proxied to githost |
+| `GET /ready` | `200` once every listed repository is held **and** the stream is connected, else `503` with the reason |
+| anything else | `403` |
+
+`<project>` is the project's id or its slug; `<name>` with or without `.git`. The child runs with
+`http.receivepack=false` and `uploadpack.allowFilter=true`, `GIT_PROTOCOL` passed from the
+`Git-Protocol` header (protocol v2), gzip request bodies passed through as `HTTP_CONTENT_ENCODING`.
+Both bodies stream; at most eight `http-backend` children run at once.
+
+## Environment
+
+| Variable | Meaning |
+|---|---|
+| `QITS_MIRROR_NODE_CLIENT_ID`, `QITS_MIRROR_NODE_CLIENT_SECRET` | the commissioned `node-mirror` client (required) |
+| `QITS_MIRROR_NODE_TOKEN_URL` | `https://idp.qits.<d>/idp/token` (required) |
+| `QITS_MIRROR_NODE_GITHOST_URL` | `https://githost.qits.<d>/git` (required) |
+| `QITS_MIRROR_NODE_EVENTS_URL` | `https://events.qits.<d>` (required) |
+| `QITS_MIRROR_NODE_PROJECTS_URL` | `https://projects.qits.<d>` (required) |
+| `QITS_MIRROR_NODE_DATA_DIR` | where the mirrors live; `/var/lib/qits-mirror-node` |
+| `QITS_MIRROR_NODE_BIND_ADDRESS` | the one address it listens on; `0.0.0.0` when unset |
+| `QITS_MIRROR_NODE_PORT` | `8080` when unset; the runner passes `47380` |
+| `QITS_MIRROR_NODE_AUDIENCE` | the token's audience; `qits-platform` |
+| `QITS_MIRROR_NODE_SYNC_PARALLELISM` | clones and fetches at once; `2` |
+
+A start with a required variable missing exits `2`, naming every one it lacks. A port it cannot bind
+exits `1`. Nothing else ends it: a refused listing, a failed clone and a dropped stream are retried.
+
+## Commands
+
+- `qits-mirror-node` — the daemon.
+- `qits-mirror-node --version` — `qits-mirror-node <version>`, before Quarkus starts.
+- `qits-mirror-node probe` — `GET http://<bind address, or 127.0.0.1 for 0.0.0.0>:<port>/ready`; exit 0
+  on 200, 1 otherwise. The image's `HEALTHCHECK`.
+
+## Layout
+
+```
+pom.xml                      standalone root (Quarkus 3.40.1, Java 25)
+mirror-node/                 the binary: eu.wohlben.qits.mirrornode
+docker/Dockerfile            native build → alpine + git + git-daemon, uid 10001, HEALTHCHECK
+docker/Dockerfile.musl-builder   a copy of qits-ci-daemon's toolchain
+.config/qits/release.yml     archetype daemon; publishes the docker artifact qits/qits-mirror-node
+.config/qits/repository.yml  archetype DAEMON
+```
+
+No `deployments.yml`: nothing deploys this image. The runner starts it, and qits-system pins the tag
+(`qits.system.targets.node-mirror-image`).
+
+## Building and testing
+
+```
+./mvnw -B -ntp verify
+```
+
+needs a JDK 25 and `git` with `http-backend` (Debian's `git`; Alpine's `git` plus `git-daemon`). The
+suite runs real git against a stand-in platform — githost as `git http-backend` over bare
+repositories, the listing, the token endpoint and the stream on one loopback port
+(`MirrorNodeEndToEndTest`). The image is two `docker build`s; see `docker/Dockerfile`'s header.
