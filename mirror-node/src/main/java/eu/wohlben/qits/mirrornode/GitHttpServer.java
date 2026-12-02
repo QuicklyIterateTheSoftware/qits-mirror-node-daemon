@@ -186,7 +186,11 @@ final class GitHttpServer {
 
   /** One request handed to one {@code git http-backend} child. */
   private final class Exchange {
-    private static final Buffer END = Buffer.buffer();
+    /**
+     * The end-of-body sentinel, compared by identity. Per exchange, never static: a static Vert.x
+     * buffer is folded into the native image heap, and its class is initialized at run time.
+     */
+    private final Buffer end = Buffer.buffer();
 
     private final HttpServerRequest request;
     private final HttpServerResponse response;
@@ -214,11 +218,11 @@ final class GitHttpServer {
               request.pause();
             }
           });
-      request.endHandler(v -> inbox.add(END));
+      request.endHandler(v -> inbox.add(end));
       request.exceptionHandler(
           e -> {
             clientGone.set(true);
-            inbox.add(END);
+            inbox.add(end);
           });
       response.closeHandler(v -> gone());
       response.exceptionHandler(e -> gone());
@@ -227,7 +231,7 @@ final class GitHttpServer {
 
     private void gone() {
       clientGone.set(true);
-      inbox.add(END);
+      inbox.add(end);
       CompletableFuture<Void> waiting = draining.get();
       if (waiting != null) {
         waiting.completeExceptionally(new IOException("the client went away"));
@@ -351,7 +355,7 @@ final class GitHttpServer {
       try (stdin) {
         while (true) {
           Buffer chunk = inbox.take();
-          if (chunk == END) {
+          if (chunk == end) {
             return;
           }
           if (inbox.size() < LOW_WATER && paused.compareAndSet(true, false)) {
