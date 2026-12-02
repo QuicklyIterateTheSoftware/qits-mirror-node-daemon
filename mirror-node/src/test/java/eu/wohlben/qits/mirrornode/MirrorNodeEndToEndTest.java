@@ -121,8 +121,9 @@ class MirrorNodeEndToEndTest {
 
   @Test
   void theMirrorServesUploadPackFollowsPushesAndRefusesEverythingElse() throws Exception {
-    // Nothing read yet: not ready.
+    // Nothing read yet: not ready, and the image's healthcheck says so.
     assertEquals(503, get("/ready").statusCode());
+    assertEquals(Probe.NOT_READY, probe());
 
     node.start();
     stream = Thread.ofPlatform().daemon().start(follower);
@@ -134,6 +135,7 @@ class MirrorNodeEndToEndTest {
 
     platform.streamOpen = true;
     await(() -> get("/ready").statusCode() == 200);
+    assertEquals(Probe.READY, probe());
 
     // A clone through the mirror, asking for protocol v2, by project id and with the .git suffix.
     Path work = temp.resolve("work");
@@ -239,6 +241,15 @@ class MirrorNodeEndToEndTest {
   }
 
   // --- helpers ------------------------------------------------------------------------------------
+
+  /** {@code qits-mirror-node probe}, as the HEALTHCHECK runs it, against this server. */
+  private int probe() {
+    Map<String, String> env =
+        Map.of(
+            MirrorNodeSettings.BIND_ADDRESS, "127.0.0.1",
+            MirrorNodeSettings.PORT, String.valueOf(port));
+    return Probe.run(env::get, new java.io.PrintStream(java.io.OutputStream.nullOutputStream()));
+  }
 
   private String mirrorUrl(String project, String name) {
     return "http://127.0.0.1:" + port + "/git/" + project + "/" + name;
