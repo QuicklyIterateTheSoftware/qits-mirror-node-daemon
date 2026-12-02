@@ -1,0 +1,169 @@
+archetype: daemon
+artifacts:
+  # THE NODE MIRROR IS AN IMAGE, and only an image (qits-3003): on every target whose gitMirror
+  # option is on, the system runner starts a container from this tag — the reference reaches it in
+  # its ack, from qits-system's pin `qits.system.targets.node-mirror-image`. The static native binary
+  # is still built — it is what the image carries — but it is no artifact of its own, and nothing
+  # downloads it.
+  #
+  # The document is the mirror-node module's CycloneDX, from the same build as the image: the
+  # reactor resolve that produced the binary inside it. qits-ci submits it from the release step
+  # below, where the `target=sbom` export writes it.
+  #
+  # No deployments.yml beside this file, on purpose: nothing deploys this image. The runner starts
+  # it, and qits-system pins which tag.
+  - { type: docker, name: qits/qits-mirror-node, sbom: out/sbom.json }
+
+# NO `contracts:`. The mirror calls qits-idp's token endpoint, qits-projects' two listing doors and
+# qits-events' stream, and pacts none of them yet; it serves no HTTP door any qits component calls.
+
+# AN IMAGE FROM A DAEMON TREE, WHICH NO ARCHETYPE PUBLISHES — qits-system-runner-daemon's shape
+# without its pin jar: `daemon` names the family (the repository is a daemon, a static musl binary),
+# and both slots are declared here, so qits-ci composes no archetype slot of its own.
+#
+# THE QA HALF, for two things a compile does not do: the JVM suite (real git and a real `git
+# http-backend` stand-in for githost; maven-base carries git-daemon, which is where Alpine keeps
+# http-backend); and a smoke of the BUILT NATIVE BINARY — exported from the same Dockerfile build the
+# release pushes as an image, and run IN THE STEP ITSELF, twice: once asked for its version (it must
+# print the tree's) and once with no environment at all (it must refuse, exit 2). The binary is
+# static musl, so the step's own image runs it as it is: a builder (`build: true`) is all this half
+# needs, and no docker socket.
+release-request:
+  - image: qits/build-images/maven-base:latest
+    timeout-seconds: 1800
+    script: |
+      # THE ADDRESS IS CODE (qits-731): Maven Central through qits-mirror's cache. `wohlben.eu`
+      # covers a qits-ci too old to inject $QITS_DOMAIN.
+      qits_domain=${QITS_DOMAIN:-wohlben.eu}
+      export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
+      ./mvnw -B -ntp -s .qits-maven-settings.xml verify
+
+  - image: qits/build-images/ci-base:latest
+    build: true
+    timeout-seconds: 3600
+    script: |
+      # THE ADDRESSES ARE CODE (qits-731): the registry is registry.qits.<domain>, the hosted maven
+      # repository and the mirror's Central constant paths under it and mirror.qits.<domain>.
+      # `wohlben.eu` covers a qits-ci too old to inject $QITS_DOMAIN.
+      qits_domain=${QITS_DOMAIN:-wohlben.eu}
+      maven_root="https://registry.qits.$qits_domain/artifacts/maven/maven"
+      musl_url=$(sed -n 's/^ARG MUSL_URL=//p' docker/Dockerfile.musl-builder)
+      zlib_url=$(sed -n 's/^ARG ZLIB_URL=//p' docker/Dockerfile.musl-builder)
+      : "${musl_url:?docker/Dockerfile.musl-builder declares no ARG MUSL_URL}"
+      : "${zlib_url:?docker/Dockerfile.musl-builder declares no ARG ZLIB_URL}"
+      musl_url="$maven_root${musl_url#*/artifacts/maven/maven}"
+      zlib_url="$maven_root${zlib_url#*/artifacts/maven/maven}"
+      # ON THE EDGE PLANE THE TARBALL `ADD` NEEDS THE RUN'S TOKEN (qits-441): there $maven_root is
+      # the public registry, which answers an anonymous read 401. BuildKit's HTTP source sends a
+      # session secret named HTTP_AUTH_TOKEN_<url host> as `Authorization: Bearer`, so the secret is
+      # keyed by exactly that host and passed only when the step holds $QITS_TOKEN.
+      # docker/Dockerfile.musl-builder's header has the long form.
+      #
+      # THE MAVEN STAGE'S CREDENTIAL IS UNCONDITIONAL, unlike the tarball's: the two files qits-ci's
+      # prelude writes become QITS_MAVEN_AUTH_USR/PSW inside the mvnw RUN (docker/Dockerfile).
+      tarball_auth=
+      if [ -n "${QITS_TOKEN:-}" ]; then
+        tarball_host=$(printf '%s\n' "$maven_root" | sed -E 's|^[A-Za-z]+://||; s|[/:?].*$||')
+        tarball_auth="--secret id=HTTP_AUTH_TOKEN_$tarball_host,env=QITS_TOKEN"
+      fi
+      # THE TOOLCHAIN TAG IS A HASH OF ITS INPUTS (qits-ci-daemon's derivation): this tree's
+      # toolchain gets a tag of its own that no other repository's copy pushes, and the QA and
+      # release phases of one tree land on the same tag, so the native compile stays a cache hit.
+      builder_tag=$( { cat docker/Dockerfile.musl-builder; printf '%s\n%s\n' "$musl_url" "$zlib_url"; } | sha256sum | cut -c1-16 )
+      builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25-$builder_tag"
+      buildctl build --frontend dockerfile.v0 \
+        --local context=docker --local dockerfile=docker \
+        --opt filename=Dockerfile.musl-builder \
+        --opt build-arg:MUSL_URL="$musl_url" \
+        --opt build-arg:ZLIB_URL="$zlib_url" \
+        $tarball_auth \
+        --output "type=image,name=$builder,push=true"
+      # THE SAME BUILD STAGE AS THE RELEASE SLOT'S IMAGE — the build args byte-identical, so the
+      # native compile is one cache entry for both — exported as the bare file: `target=binary`
+      # writes out/qits-mirror-node. Nothing is published from a fold.
+      mkdir -p out
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile=docker \
+        --opt target=binary \
+        --opt build-arg:BUILDER_IMAGE="$builder" \
+        --opt build-arg:QITS_DOMAIN="$qits_domain" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        --output type=local,dest=out
+      binary=out/qits-mirror-node
+      [ -f "$binary" ] || { echo "the binary export left no $binary" >&2; ls -la out >&2; exit 1; }
+      chmod +x "$binary"
+      # THE VERSION PROBE: `--version` prints `qits-mirror-node <version>`, answered before Quarkus
+      # starts, so stdout is exactly that one line — the version the image will be tagged with. Run
+      # under `env -i`, so nothing of this step's environment can stand in for it.
+      expected=$(sed -n 's:^    <version>\(.*\)</version>$:\1:p' pom.xml | head -1)
+      printed=$(env -i "$binary" --version)
+      [ -n "$expected" ] && [ "$printed" = "qits-mirror-node $expected" ] || {
+        echo "the binary printed '$printed', the tree carries '$expected'" >&2
+        exit 1
+      }
+      # THE NO-ENVIRONMENT PROBE: the one line an operator who ran the image bare gets, exit 2. The
+      # suite cannot see a native-image startup failure; this can.
+      code=0
+      env -i "$binary" >/dev/null 2>&1 || code=$?
+      [ "$code" = 2 ] || { echo "the mirror binary started with no environment exited $code, expected 2" >&2; exit 1; }
+      echo "qits-mirror-node built: $printed, $(sha256sum "$binary" | cut -d' ' -f1)"
+
+# THE RELEASE HALF: one artifact leaves this tree, the image. `push=true` is the publish; the SBOM
+# export after it comes out of the same build, every layer a cache hit.
+release:
+  - image: qits/build-images/ci-base:latest
+    build: true
+    timeout-seconds: 3600
+    script: |
+      # THE ADDRESSES ARE CODE (qits-731): see the QA step's comment. `wohlben.eu` covers a qits-ci
+      # too old to inject $QITS_DOMAIN.
+      qits_domain=${QITS_DOMAIN:-wohlben.eu}
+      maven_root="https://registry.qits.$qits_domain/artifacts/maven/maven"
+      musl_url=$(sed -n 's/^ARG MUSL_URL=//p' docker/Dockerfile.musl-builder)
+      zlib_url=$(sed -n 's/^ARG ZLIB_URL=//p' docker/Dockerfile.musl-builder)
+      : "${musl_url:?docker/Dockerfile.musl-builder declares no ARG MUSL_URL}"
+      : "${zlib_url:?docker/Dockerfile.musl-builder declares no ARG ZLIB_URL}"
+      musl_url="$maven_root${musl_url#*/artifacts/maven/maven}"
+      zlib_url="$maven_root${zlib_url#*/artifacts/maven/maven}"
+      # The QA step's tarball credential, byte for byte: the run's token on the EDGE plane only.
+      tarball_auth=
+      if [ -n "${QITS_TOKEN:-}" ]; then
+        tarball_host=$(printf '%s\n' "$maven_root" | sed -E 's|^[A-Za-z]+://||; s|[/:?].*$||')
+        tarball_auth="--secret id=HTTP_AUTH_TOKEN_$tarball_host,env=QITS_TOKEN"
+      fi
+      # The QA step's derivation, byte for byte: the same tree names the same tag in both phases,
+      # so BUILDER_IMAGE is the same string and the native compile below is a cache hit.
+      builder_tag=$( { cat docker/Dockerfile.musl-builder; printf '%s\n%s\n' "$musl_url" "$zlib_url"; } | sha256sum | cut -c1-16 )
+      builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25-$builder_tag"
+      buildctl build --frontend dockerfile.v0 \
+        --local context=docker --local dockerfile=docker \
+        --opt filename=Dockerfile.musl-builder \
+        --opt build-arg:MUSL_URL="$musl_url" \
+        --opt build-arg:ZLIB_URL="$zlib_url" \
+        $tarball_auth \
+        --output "type=image,name=$builder,push=true"
+      # THE QA PIPELINE'S BUILD STAGE, BYTE FOR BYTE but for the target and the output:
+      # `push=true` IS THE PUBLISH.
+      ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/qits-mirror-node:$QITS_VERSION"
+      echo "releasing $ref"
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile=docker \
+        --opt target=image \
+        --opt build-arg:BUILDER_IMAGE="$builder" \
+        --opt build-arg:QITS_DOMAIN="$qits_domain" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        --output "type=image,name=$ref,push=true"
+      # THE DOCUMENT COMES OUT OF THE SAME BUILD AS THE IMAGE — the reactor exists only in there.
+      # Build args byte-identical to the push above, so every layer is a cache hit.
+      #
+      # GENERATED, NEVER SUBMITTED — the postlude PUTs it for the artifact that declares it.
+      buildctl build --frontend dockerfile.v0 \
+        --local context=. --local dockerfile=docker \
+        --opt target=sbom \
+        --opt build-arg:BUILDER_IMAGE="$builder" \
+        --opt build-arg:QITS_DOMAIN="$qits_domain" \
+        --secret id=qits-client-id,src=/tmp/qits-client-id \
+        --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        --output type=local,dest=out
