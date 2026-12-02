@@ -54,19 +54,38 @@ final class GitRunner {
   }
 
   /**
-   * The environment every git child of the binary starts from: {@code PATH} and {@code HOME} of the
-   * daemon's own, and the three fixed settings above. Nothing else is inherited.
+   * The environment every git child of the binary starts from: {@code PATH} and {@link #INHERITED}
+   * of the daemon's own, and the three fixed settings above. Nothing else is inherited.
    */
   static Map<String, String> daemonEnvironment(Map<String, String> processEnv) {
     Map<String, String> env = new HashMap<>();
     env.put("PATH", processEnv.getOrDefault("PATH", "/usr/local/bin:/usr/bin:/bin"));
-    String home = processEnv.get("HOME");
-    if (home != null) {
-      env.put("HOME", home);
+    for (String name : INHERITED) {
+      String value = processEnv.get(name);
+      if (value != null) {
+        env.put(name, value);
+      }
     }
     env.putAll(fixed());
     return env;
   }
+
+  /**
+   * What a git child may still see of the daemon's environment: where it lives, and how a node that
+   * reaches the platform through a proxy or a private CA says so — never a credential.
+   */
+  static final List<String> INHERITED =
+      List.of(
+          "HOME",
+          "http_proxy",
+          "https_proxy",
+          "no_proxy",
+          "HTTP_PROXY",
+          "HTTPS_PROXY",
+          "NO_PROXY",
+          "SSL_CERT_FILE",
+          "SSL_CERT_DIR",
+          "GIT_SSL_CAINFO");
 
   /** The settings no git child here runs without. */
   static Map<String, String> fixed() {

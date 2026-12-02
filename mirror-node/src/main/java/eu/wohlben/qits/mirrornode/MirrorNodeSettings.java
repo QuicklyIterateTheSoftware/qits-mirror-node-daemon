@@ -24,7 +24,12 @@ import java.util.function.Function;
  * @param eventsUrl qits-events' origin, {@code https://events.qits.<d>}
  * @param projectsUrl qits-projects' origin, {@code https://projects.qits.<d>}
  * @param dataDir where the bare mirrors live, {@code <dataDir>/<projectId>/<repoName>.git}
- * @param port the smart-HTTP port, on every interface of the container
+ * @param bindAddress the one address the server listens on. The runner starts the container with
+ *     {@code --network host} and passes the lease network's gateway, because that network is {@code
+ *     enable_icc=false} (qits-2269) and a container on it could not reach a sibling; listening on
+ *     the gateway alone keeps the mirror off every other interface of the node. {@code 0.0.0.0}
+ *     when unset, for a developer's run and the suite.
+ * @param port the smart-HTTP port; the runner passes 47380
  * @param syncParallelism how many clones and fetches run at once
  */
 public record MirrorNodeSettings(
@@ -36,6 +41,7 @@ public record MirrorNodeSettings(
     String eventsUrl,
     String projectsUrl,
     Path dataDir,
+    String bindAddress,
     int port,
     int syncParallelism) {
 
@@ -48,6 +54,7 @@ public record MirrorNodeSettings(
   public static final String EVENTS_URL = PREFIX + "EVENTS_URL";
   public static final String PROJECTS_URL = PREFIX + "PROJECTS_URL";
   public static final String DATA_DIR = PREFIX + "DATA_DIR";
+  public static final String BIND_ADDRESS = PREFIX + "BIND_ADDRESS";
   public static final String PORT = PREFIX + "PORT";
   public static final String SYNC_PARALLELISM = PREFIX + "SYNC_PARALLELISM";
 
@@ -58,6 +65,7 @@ public record MirrorNodeSettings(
   public static final String DEFAULT_AUDIENCE = "qits-platform";
 
   public static final String DEFAULT_DATA_DIR = "/var/lib/qits-mirror-node";
+  public static final String DEFAULT_BIND_ADDRESS = "0.0.0.0";
   public static final int DEFAULT_PORT = 8080;
 
   /**
@@ -95,8 +103,35 @@ public record MirrorNodeSettings(
         url(EVENTS_URL, eventsUrl),
         url(PROJECTS_URL, projectsUrl),
         Path.of(dataDir == null ? DEFAULT_DATA_DIR : dataDir),
+        bindAddress(env),
         port(env),
         positive(env, SYNC_PARALLELISM, DEFAULT_SYNC_PARALLELISM));
+  }
+
+  /** The bind address alone, for {@code probe}; {@link #DEFAULT_BIND_ADDRESS} when unset. */
+  public static String bindAddress(Function<String, String> env) throws Invalid {
+    String value = optional(env, BIND_ADDRESS);
+    if (value == null) {
+      return DEFAULT_BIND_ADDRESS;
+    }
+    if (!value.matches("[0-9A-Fa-f.:]+")) {
+      throw new Invalid(BIND_ADDRESS + " is not an IP address: " + value);
+    }
+    return value;
+  }
+
+  /**
+   * Where {@code probe} asks: the bind address itself, or the loopback when the server listens on
+   * every interface — the address a request from inside the container reaches it on either way.
+   */
+  public static String probeHost(String bindAddress) {
+    return switch (bindAddress) {
+      case "0.0.0.0" -> "127.0.0.1";
+      case "::", "[::]" -> "[::1]";
+      default -> bindAddress.contains(":") && !bindAddress.startsWith("[")
+          ? "[" + bindAddress + "]"
+          : bindAddress;
+    };
   }
 
   /**
@@ -126,6 +161,8 @@ public record MirrorNodeSettings(
         + projectsUrl
         + ", dataDir="
         + dataDir
+        + ", bindAddress="
+        + bindAddress
         + ", port="
         + port
         + ", syncParallelism="

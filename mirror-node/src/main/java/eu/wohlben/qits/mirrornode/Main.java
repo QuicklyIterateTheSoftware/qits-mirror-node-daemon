@@ -109,17 +109,19 @@ public class Main {
             vertx, settings.dataDir(), node::servable, node::ready, node::notReadyBecause, git);
     try {
       server
-          .listen(settings.port(), "0.0.0.0")
+          .listen(settings.port(), settings.bindAddress())
           .toCompletionStage()
           .toCompletableFuture()
           .get(30, TimeUnit.SECONDS);
     } catch (Exception bindFailed) {
       LOG.errorf(
-          "%s cannot listen on port %d (%s). Exiting.",
-          MirrorNodeBinary.NAME, settings.port(), bindFailed.getMessage());
+          "%s cannot listen on %s:%d (%s). Exiting.",
+          MirrorNodeBinary.NAME, settings.bindAddress(), settings.port(), bindFailed.getMessage());
       return 1;
     }
-    LOG.infof("serving git-upload-pack on port %d; /ready answers 503 until synced", settings.port());
+    LOG.infof(
+        "serving git-upload-pack on %s:%d; /ready answers 503 until synced",
+        settings.bindAddress(), settings.port());
 
     node.start();
     EventFollower follower =

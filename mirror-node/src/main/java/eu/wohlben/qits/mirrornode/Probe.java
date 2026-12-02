@@ -10,7 +10,9 @@ import java.util.function.Function;
 
 /**
  * {@code qits-mirror-node probe}: the image's {@code HEALTHCHECK}. Asks this container's own server
- * for {@code /ready} on {@code 127.0.0.1:$QITS_MIRROR_NODE_PORT} and exits {@code 0} on a 200, {@code
+ * for {@code /ready} on {@code $QITS_MIRROR_NODE_BIND_ADDRESS:$QITS_MIRROR_NODE_PORT} (the loopback
+ * when the bind address is {@code 0.0.0.0}; the container shares the host's network, so the bind
+ * address is where the server is) and exits {@code 0} on a 200, {@code
  * 1} on anything else — Docker's healthy and unhealthy, which is what the system runner reads the
  * mirror's readiness from. The binary's own probe rather than {@code curl}, so the image needs no
  * HTTP client beside the daemon.
@@ -27,14 +29,16 @@ final class Probe {
 
   static int run(Function<String, String> env, PrintStream out) {
     int port;
+    String host;
     try {
       port = MirrorNodeSettings.port(env);
+      host = MirrorNodeSettings.probeHost(MirrorNodeSettings.bindAddress(env));
     } catch (MirrorNodeSettings.Invalid invalid) {
       out.println(invalid.getMessage());
       return NOT_READY;
     }
     try {
-      URI ready = URI.create("http://127.0.0.1:" + port + "/ready");
+      URI ready = URI.create("http://" + host + ":" + port + "/ready");
       HttpURLConnection connection =
           (HttpURLConnection) ready.toURL().openConnection(Proxy.NO_PROXY);
       connection.setConnectTimeout(3000);
@@ -50,7 +54,7 @@ final class Probe {
       out.println(status + " " + text);
       return status == 200 ? READY : NOT_READY;
     } catch (IOException e) {
-      out.println("no answer from 127.0.0.1:" + port + ": " + e.getMessage());
+      out.println("no answer from " + host + ":" + port + ": " + e.getMessage());
       return NOT_READY;
     }
   }
