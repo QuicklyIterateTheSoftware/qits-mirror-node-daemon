@@ -1,0 +1,57 @@
+package eu.wohlben.qits.mirrornode;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.net.HttpURLConnection;
+import java.net.Proxy;
+import java.net.URI;
+import java.util.function.Function;
+
+/**
+ * {@code qits-mirror-node probe}: the image's {@code HEALTHCHECK}. Asks this container's own server
+ * for {@code /ready} on {@code 127.0.0.1:$QITS_MIRROR_NODE_PORT} and exits {@code 0} on a 200, {@code
+ * 1} on anything else — Docker's healthy and unhealthy, which is what the system runner reads the
+ * mirror's readiness from. The binary's own probe rather than {@code curl}, so the image needs no
+ * HTTP client beside the daemon.
+ *
+ * <p>Answered before Quarkus starts ({@link Main#main}): a probe every few seconds must not boot an
+ * application, and must not need the credentials the daemon itself needs.
+ */
+final class Probe {
+
+  static final int READY = 0;
+  static final int NOT_READY = 1;
+
+  private Probe() {}
+
+  static int run(Function<String, String> env, PrintStream out) {
+    int port;
+    try {
+      port = MirrorNodeSettings.port(env);
+    } catch (MirrorNodeSettings.Invalid invalid) {
+      out.println(invalid.getMessage());
+      return NOT_READY;
+    }
+    try {
+      URI ready = URI.create("http://127.0.0.1:" + port + "/ready");
+      HttpURLConnection connection =
+          (HttpURLConnection) ready.toURL().openConnection(Proxy.NO_PROXY);
+      connection.setConnectTimeout(3000);
+      connection.setReadTimeout(5000);
+      int status = connection.getResponseCode();
+      InputStream body = status < 400 ? connection.getInputStream() : connection.getErrorStream();
+      String text = "";
+      if (body != null) {
+        try (body) {
+          text = new String(body.readNBytes(512)).strip();
+        }
+      }
+      out.println(status + " " + text);
+      return status == 200 ? READY : NOT_READY;
+    } catch (IOException e) {
+      out.println("no answer from 127.0.0.1:" + port + ": " + e.getMessage());
+      return NOT_READY;
+    }
+  }
+}
