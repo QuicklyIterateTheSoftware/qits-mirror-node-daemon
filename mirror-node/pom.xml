@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>eu.wohlben.qits</groupId>
+        <artifactId>qits-mirror-node</artifactId>
+        <version>1.0.0-SNAPSHOT</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>mirror-node</artifactId>
+    <packaging>quarkus</packaging>
+
+    <!-- The node mirror (qits-3003): one long-lived process per target, started by the system runner
+         as a container on the lease network, that keeps a bare `git clone - -mirror` of every
+         repository on the platform and serves them read-only over smart HTTP. A Quarkus command-mode
+         app compiled to a fully static musl GraalVM native image, exactly as qits-ci-daemon's binary
+         is (see ../docker/Dockerfile.musl-builder).
+
+         The dependency set is qits-ci-daemon's: quarkus-arc for CDI + command mode, quarkus-vertx
+         for a managed Vertx carrying the HTTP server (as qits-workspace-daemon's WorkspaceApi binds
+         one). Outbound calls are java.net.http, as qits checkout-daemon's are; git is the CLI through
+         ProcessBuilder, as in qits-ci-daemon's MirrorWorktree. No Jackson (io.vertx.core.json), no
+         REST client, no git library. Every addition here is a decision about image size and about
+         whether it links anything glibc-only. -->
+
+    <dependencies>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-arc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-vertx</artifactId>
+        </dependency>
+        <dependency>
+            <!-- Plain JUnit 5, not quarkus-junit5: nothing here is a @QuarkusTest. The suite drives
+                 real git, a real `git http-backend` stand-in for githost and a real in-JVM Vert.x
+                 server against plain constructors. -->
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- FILTERING IS ON FOR THE ONE VERSION RESOURCE AND NOTHING ELSE, qits-ci-daemon-protocol's
+             arrangement: MirrorNodeBinary refuses an unfiltered value, so switching this block off
+             fails loudly rather than printing the literal `${project.version}`. -->
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>eu/wohlben/qits/mirrornode/mirror-node-binary.properties</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>eu/wohlben/qits/mirrornode/mirror-node-binary.properties</exclude>
+                </excludes>
+            </resource>
+        </resources>
+        <plugins>
+            <plugin>
+                <groupId>${quarkus.platform.group-id}</groupId>
+                <artifactId>quarkus-maven-plugin</artifactId>
+                <extensions>true</extensions>
+            </plugin>
+            <plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- The suite's git children must not read the developer's or the workspace's
+                         git configuration (a credential helper, an insteadOf): the tests point them
+                         at /dev/null themselves, and these variables would win over that. -->
+                    <excludedEnvironmentVariables>
+                        <excludedEnvironmentVariable>GIT_CONFIG_COUNT</excludedEnvironmentVariable>
+                        <excludedEnvironmentVariable>GIT_CONFIG_PARAMETERS</excludedEnvironmentVariable>
+                    </excludedEnvironmentVariables>
+                    <systemPropertyVariables>
+                        <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!-- GraalVM native build, qits-ci-daemon's shape: `-Dnative` disables the jar and enables the
+             native image. The musl/static specifics are in application.properties. -->
+        <profile>
+            <id>native</id>
+            <activation>
+                <property>
+                    <name>native</name>
+                </property>
+            </activation>
+            <properties>
+                <quarkus.package.jar.enabled>false</quarkus.package.jar.enabled>
+                <quarkus.native.enabled>true</quarkus.native.enabled>
+            </properties>
+        </profile>
+    </profiles>
+</project>
