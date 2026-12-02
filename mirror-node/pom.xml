@@ -83,9 +83,6 @@
                         <excludedEnvironmentVariable>GIT_CONFIG_COUNT</excludedEnvironmentVariable>
                         <excludedEnvironmentVariable>GIT_CONFIG_PARAMETERS</excludedEnvironmentVariable>
                     </excludedEnvironmentVariables>
-                    <systemPropertyVariables>
-                        <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
-                    </systemPropertyVariables>
                 </configuration>
             </plugin>
         </plugins>
