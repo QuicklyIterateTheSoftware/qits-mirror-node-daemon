@@ -227,7 +227,8 @@ final class MirrorNode implements EventFollower.Listener {
       } catch (IOException e) {
         LOG.warnf(
             "the repository listing could not be read (%s); trying again in %d s",
-            e.getMessage(), listingRetry.toSeconds());
+            e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(),
+            listingRetry.toSeconds());
         Thread.sleep(listingRetry.toMillis());
       }
     }
