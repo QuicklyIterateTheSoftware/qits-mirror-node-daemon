@@ -79,4 +79,94 @@ class MirrorNodeSettingsTest {
       assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get), bad.getKey());
     }
   }
+
+  static Map<String, String> imagesOnlyEnvironment() {
+    Map<String, String> env = new HashMap<>();
+    env.put("QITS_MIRROR_NODE_GIT", "false");
+    env.put("QITS_MIRROR_NODE_IMAGES", "true");
+    env.put("QITS_MIRROR_NODE_CLIENT_ID", "node-mirror-abc");
+    env.put("QITS_MIRROR_NODE_CLIENT_SECRET", "s3cret");
+    env.put("QITS_MIRROR_NODE_TOKEN_URL", "https://idp.qits.example.org/idp/token");
+    env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org/");
+    env.put("QITS_MIRROR_NODE_IMAGE_MIRROR_URL", "https://mirror.qits.example.org");
+    return env;
+  }
+
+  @Test
+  void anImagesOnlyMirrorNeedsNoGithostEventsOrProjectsVariables() throws Exception {
+    MirrorNodeSettings settings = MirrorNodeSettings.parse(imagesOnlyEnvironment()::get);
+    assertFalse(settings.git());
+    assertTrue(settings.images());
+    assertEquals(null, settings.githostUrl());
+    assertEquals("https://registry.qits.example.org", settings.registryUrl(), "no trailing slash");
+    assertEquals("https://mirror.qits.example.org", settings.imageMirrorUrl());
+    assertEquals("0.0.0.0", settings.imagesBindAddress());
+    assertEquals(47381, settings.imagesPort());
+    assertEquals(Path.of("/var/lib/qits-mirror-node-images"), settings.imagesDir());
+    assertEquals(21474836480L, settings.imagesMaxBytes());
+    assertFalse(settings.toString().contains("s3cret"), "the secret is never in a log line");
+  }
+
+  @Test
+  void bothKindsReadEveryVariableOfBoth() throws Exception {
+    Map<String, String> env = runnerEnvironment();
+    env.put("QITS_MIRROR_NODE_IMAGES", "TRUE");
+    env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org");
+    env.put("QITS_MIRROR_NODE_IMAGE_MIRROR_URL", "https://mirror.qits.example.org");
+    env.put("QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS", "172.31.0.1");
+    env.put("QITS_MIRROR_NODE_IMAGES_PORT", "47381");
+    env.put("QITS_MIRROR_NODE_IMAGES_DIR", "/srv/images");
+    env.put("QITS_MIRROR_NODE_IMAGES_MAX_BYTES", "1048576");
+    MirrorNodeSettings settings = MirrorNodeSettings.parse(env::get);
+    assertTrue(settings.git(), "git stays on by default");
+    assertTrue(settings.images());
+    assertEquals("https://githost.qits.example.org/git", settings.githostUrl());
+    assertEquals("172.31.0.1", settings.imagesBindAddress());
+    assertEquals(Path.of("/srv/images"), settings.imagesDir());
+    assertEquals(1048576L, settings.imagesMaxBytes());
+
+    // Both on still needs git's variables.
+    env.remove("QITS_MIRROR_NODE_GITHOST_URL");
+    var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
+    assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_GITHOST_URL"), refused.getMessage());
+  }
+
+  @Test
+  void aRunnerFromBeforeTheImagesKindStartsAGitOnlyMirror() throws Exception {
+    MirrorNodeSettings settings = MirrorNodeSettings.parse(runnerEnvironment()::get);
+    assertTrue(settings.git());
+    assertFalse(settings.images());
+    assertEquals(null, settings.registryUrl());
+  }
+
+  @Test
+  void neitherKindRefusesTheStartWithExitTwo() throws Exception {
+    Map<String, String> env = runnerEnvironment();
+    env.put("QITS_MIRROR_NODE_GIT", "false");
+    var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
+    assertTrue(refused.getMessage().contains("nothing to serve"), refused.getMessage());
+    assertEquals(MirrorNodeSettings.MISCONFIGURED, Main.run(null, env::get, false));
+  }
+
+  @Test
+  void imagesWithoutTheRegistryUrlRefusesTheStartWithExitTwo() throws Exception {
+    Map<String, String> env = imagesOnlyEnvironment();
+    env.remove("QITS_MIRROR_NODE_REGISTRY_URL");
+    var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
+    assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_REGISTRY_URL"), refused.getMessage());
+    assertEquals(MirrorNodeSettings.MISCONFIGURED, Main.run(null, env::get, false));
+  }
+
+  @Test
+  void aBadSwitchOrACollidingPortRefusesTheStart() {
+    Map<String, String> bad = imagesOnlyEnvironment();
+    bad.put("QITS_MIRROR_NODE_IMAGES", "yes");
+    assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(bad::get));
+
+    Map<String, String> colliding = runnerEnvironment();
+    colliding.putAll(imagesOnlyEnvironment());
+    colliding.put("QITS_MIRROR_NODE_GIT", "true");
+    colliding.put("QITS_MIRROR_NODE_IMAGES_PORT", "47380");
+    assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(colliding::get));
+  }
 }
