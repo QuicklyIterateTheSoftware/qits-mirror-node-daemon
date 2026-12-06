@@ -5,7 +5,7 @@
     <parent>
         <groupId>eu.wohlben.qits</groupId>
         <artifactId>qits-mirror-node</artifactId>
-        <version>2026.1206.114529</version>
+        <version>2026.1206.212517</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
