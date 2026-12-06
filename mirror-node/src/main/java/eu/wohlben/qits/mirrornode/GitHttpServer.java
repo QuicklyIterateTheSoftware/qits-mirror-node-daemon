@@ -29,16 +29,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jboss.logging.Logger;
 
 /**
- * The mirror's one listening surface: smart HTTP, read-only, through {@code git http-backend}, and
- * {@code /ready}. On a Vert.x {@link HttpServer}, as qits-workspace-daemon's {@code WorkspaceApi}
- * binds one — the server the estate's native daemons already compile.
+ * The git mirror's listening surface: smart HTTP, read-only, through {@code git http-backend}, and
+ * the readiness doors ({@link Readiness}: {@code /ready}, {@code /ready/git}, {@code /ready/images}).
+ * The image cache listens on a port of its own ({@link ImageHttpServer}). On a Vert.x {@link
+ * HttpServer}, as qits-workspace-daemon's {@code WorkspaceApi} binds one — the server the estate's
+ * native daemons already compile.
  *
  * <p><b>Two git requests are answered, and nothing else is.</b>
  *
@@ -99,8 +99,7 @@ final class GitHttpServer {
   private final Vertx vertx;
   private final Path dataDir;
   private final Resolver resolver;
-  private final BooleanSupplier ready;
-  private final Supplier<String> notReadyBecause;
+  private final Readiness readiness;
   private final GitRunner git;
   private final Semaphore exchanges = new Semaphore(MAX_EXCHANGES);
   private final ExecutorService workers =
@@ -113,14 +112,12 @@ final class GitHttpServer {
       Vertx vertx,
       Path dataDir,
       Resolver resolver,
-      BooleanSupplier ready,
-      Supplier<String> notReadyBecause,
+      Readiness readiness,
       GitRunner git) {
     this.vertx = vertx;
     this.dataDir = dataDir;
     this.resolver = resolver;
-    this.ready = ready;
-    this.notReadyBecause = notReadyBecause;
+    this.readiness = readiness;
     this.git = git;
   }
 
@@ -136,13 +133,12 @@ final class GitHttpServer {
 
   private void onRequest(HttpServerRequest request) {
     String path = request.path();
-    if ("/ready".equals(path)) {
+    if (path != null && Readiness.handles(path)) {
       if (request.method() != HttpMethod.GET && request.method() != HttpMethod.HEAD) {
-        plain(request, 405, "GET /ready\n");
-      } else if (ready.getAsBoolean()) {
-        plain(request, 200, "ready\n");
+        plain(request, 405, "GET " + path + "\n");
       } else {
-        plain(request, 503, "not ready: " + notReadyBecause.get() + "\n");
+        Readiness.Answer answer = readiness.answer(path);
+        plain(request, answer.status(), answer.body());
       }
       return;
     }

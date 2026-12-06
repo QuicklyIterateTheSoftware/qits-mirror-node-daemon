@@ -86,7 +86,9 @@ class MirrorNodeEndToEndTest {
             Duration.ofSeconds(1),
             Duration.ofMillis(200));
     vertx = Vertx.vertx();
-    server = new GitHttpServer(vertx, data, node::servable, node::ready, node::notReadyBecause, git);
+    server =
+        new GitHttpServer(
+            vertx, data, node::servable, Readiness.gitOnly(node::ready, node::notReadyBecause), git);
     port =
         server
             .listen(0, "127.0.0.1")
@@ -136,6 +138,9 @@ class MirrorNodeEndToEndTest {
     platform.streamOpen = true;
     await(() -> get("/ready").statusCode() == 200);
     assertEquals(Probe.READY, probe());
+    // Per kind: git is ready, and the image cache this mirror was not started with is not.
+    assertEquals(200, get("/ready/git").statusCode());
+    assertEquals(503, get("/ready/images").statusCode());
 
     // A clone through the mirror, asking for protocol v2, by project id and with the .git suffix.
     Path work = temp.resolve("work");

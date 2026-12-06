@@ -10,11 +10,13 @@ import java.util.function.Function;
 
 /**
  * {@code qits-mirror-node probe}: the image's {@code HEALTHCHECK}. Asks this container's own server
- * for {@code /ready} on {@code $QITS_MIRROR_NODE_BIND_ADDRESS:$QITS_MIRROR_NODE_PORT} (the loopback
- * when the bind address is {@code 0.0.0.0}; the container shares the host's network, so the bind
- * address is where the server is) and exits {@code 0} on a 200, {@code
- * 1} on anything else — Docker's healthy and unhealthy, which is what the system runner reads the
- * mirror's readiness from. The binary's own probe rather than {@code curl}, so the image needs no
+ * for {@code /ready} on {@code $QITS_MIRROR_NODE_BIND_ADDRESS:$QITS_MIRROR_NODE_PORT} while git is
+ * on, and on {@code $QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS:$QITS_MIRROR_NODE_IMAGES_PORT} when it is
+ * off — {@code /ready} lives on the git listener while there is one, and moves to the image listener
+ * otherwise ({@link Readiness}). The loopback when the bind address is {@code 0.0.0.0}; the
+ * container shares the host's network, so the bind address is where the server is. It exits {@code
+ * 0} on a 200, {@code 1} on anything else — Docker's healthy and unhealthy, which is what the system
+ * runner reads the mirror's readiness from. The binary's own probe rather than {@code curl}, so the image needs no
  * HTTP client beside the daemon.
  *
  * <p>Answered before Quarkus starts ({@link Main#main}): a probe every few seconds must not boot an
@@ -31,8 +33,13 @@ final class Probe {
     int port;
     String host;
     try {
-      port = MirrorNodeSettings.port(env);
-      host = MirrorNodeSettings.probeHost(MirrorNodeSettings.bindAddress(env));
+      if (MirrorNodeSettings.git(env)) {
+        port = MirrorNodeSettings.port(env);
+        host = MirrorNodeSettings.probeHost(MirrorNodeSettings.bindAddress(env));
+      } else {
+        port = MirrorNodeSettings.imagesPort(env);
+        host = MirrorNodeSettings.probeHost(MirrorNodeSettings.imagesBindAddress(env));
+      }
     } catch (MirrorNodeSettings.Invalid invalid) {
       out.println(invalid.getMessage());
       return NOT_READY;
