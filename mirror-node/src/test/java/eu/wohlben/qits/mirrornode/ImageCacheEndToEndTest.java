@@ -70,8 +70,9 @@ class ImageCacheEndToEndTest {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
     ImageHttpServer[] self = new ImageHttpServer[1];
-    Readiness readiness =
-        new Readiness(false, () -> "off", true, () -> self[0].notReadyBecause());
+    GitHttpServer.Readiness readiness =
+        new GitHttpServer.Readiness(
+            () -> self[0].notReadyBecause() == null, () -> self[0].notReadyBecause());
     server =
         new ImageHttpServer(
             vertx,
@@ -353,10 +354,12 @@ class ImageCacheEndToEndTest {
   }
 
   @Test
-  void anImagesOnlyMirrorServesItsReadinessAndTheProbeFindsIt() throws Exception {
+  void anImagesOnlyMirrorServesLiveAndItsReadinessAndTheProbeFindsIt() throws Exception {
     assertEquals(200, send("GET", "/ready", Map.of()).statusCode());
     assertEquals(200, send("GET", "/ready/images", Map.of()).statusCode());
     assertEquals(503, send("GET", "/ready/git", Map.of()).statusCode());
+    assertEquals(503, send("GET", "/ready/artifacts", Map.of()).statusCode());
+    assertEquals(200, send("GET", "/live", Map.of()).statusCode());
     Map<String, String> env =
         Map.of(
             MirrorNodeSettings.GIT, "false",
@@ -364,7 +367,7 @@ class ImageCacheEndToEndTest {
             MirrorNodeSettings.IMAGES_BIND_ADDRESS, "127.0.0.1",
             MirrorNodeSettings.IMAGES_PORT, String.valueOf(port));
     assertEquals(
-        Probe.READY,
+        Probe.LIVE,
         Probe.run(env::get, new java.io.PrintStream(java.io.OutputStream.nullOutputStream())));
   }
 

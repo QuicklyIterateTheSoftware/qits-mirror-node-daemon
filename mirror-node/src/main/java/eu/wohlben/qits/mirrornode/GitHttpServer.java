@@ -29,16 +29,23 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jboss.logging.Logger;
 
 /**
- * The git mirror's listening surface: smart HTTP, read-only, through {@code git http-backend}, and
- * the readiness doors ({@link Readiness}: {@code /ready}, {@code /ready/git}, {@code /ready/images}).
- * The image cache listens on a port of its own ({@link ImageHttpServer}). On a Vert.x {@link
- * HttpServer}, as qits-workspace-daemon's {@code WorkspaceApi} binds one — the server the estate's
- * native daemons already compile.
+ * The mirror's one listening surface: smart HTTP, read-only, through {@code git http-backend}, and
+ * {@code /ready}. On a Vert.x {@link HttpServer}, as qits-workspace-daemon's {@code WorkspaceApi}
+ * binds one — the server the estate's native daemons already compile.
+ *
+ * <p><b>Two parts, each switched on by itself</b> (qits-3004): git, below, and artifacts, {@code
+ * /artifacts/…}, handed whole to {@link ArtifactsProxy}. A part that is off answers 404 under its
+ * prefix; {@code /ready} is every part that is on. The images part (qits-3005) listens on a port of
+ * its own ({@link ImageHttpServer}), but its readiness is answered here too ({@code /ready/images}),
+ * so {@code /ready} stays every part on; with neither git nor artifacts on there is no listener here
+ * and the image listener answers {@code /live} and {@code /ready…} through {@link #doors}.
  *
  * <p><b>Two git requests are answered, and nothing else is.</b>
  *
@@ -96,10 +103,15 @@ final class GitHttpServer {
     Optional<String> servable(String project, String name);
   }
 
+  /** One part's readiness, for {@code /ready} and {@code /ready/<part>}. */
+  record Readiness(BooleanSupplier ready, Supplier<String> notReadyBecause) {}
+
   private final Vertx vertx;
   private final Path dataDir;
   private final Resolver resolver;
-  private final Readiness readiness;
+  private final Readiness gitReadiness;
+  private final ArtifactsProxy artifacts;
+  private final Readiness imagesReadiness;
   private final GitRunner git;
   private final Semaphore exchanges = new Semaphore(MAX_EXCHANGES);
   private final ExecutorService workers =
@@ -112,12 +124,43 @@ final class GitHttpServer {
       Vertx vertx,
       Path dataDir,
       Resolver resolver,
-      Readiness readiness,
+      BooleanSupplier ready,
+      Supplier<String> notReadyBecause,
+      GitRunner git) {
+    this(vertx, dataDir, resolver, new Readiness(ready, notReadyBecause), null, null, git);
+  }
+
+  /** Git and artifacts, the images part off. */
+  GitHttpServer(
+      Vertx vertx,
+      Path dataDir,
+      Resolver resolver,
+      Readiness gitReadiness,
+      ArtifactsProxy artifacts,
+      GitRunner git) {
+    this(vertx, dataDir, resolver, gitReadiness, artifacts, null, git);
+  }
+
+  /**
+   * @param resolver null when the git part is off: {@code /git/} is then 404
+   * @param gitReadiness null when the git part is off
+   * @param artifacts null when the artifacts part is off: {@code /artifacts/} is then 404
+   * @param imagesReadiness null when the images part is off
+   */
+  GitHttpServer(
+      Vertx vertx,
+      Path dataDir,
+      Resolver resolver,
+      Readiness gitReadiness,
+      ArtifactsProxy artifacts,
+      Readiness imagesReadiness,
       GitRunner git) {
     this.vertx = vertx;
     this.dataDir = dataDir;
     this.resolver = resolver;
-    this.readiness = readiness;
+    this.gitReadiness = gitReadiness;
+    this.artifacts = artifacts;
+    this.imagesReadiness = imagesReadiness;
     this.git = git;
   }
 
@@ -133,18 +176,29 @@ final class GitHttpServer {
 
   private void onRequest(HttpServerRequest request) {
     String path = request.path();
-    if (path != null && Readiness.handles(path)) {
-      if (request.method() != HttpMethod.GET && request.method() != HttpMethod.HEAD) {
-        plain(request, 405, "GET " + path + "\n");
+    Readiness artifactsReadiness =
+        artifacts == null ? null : new Readiness(artifacts::ready, artifacts::notReadyBecause);
+    if (doors(request, gitReadiness, artifactsReadiness, imagesReadiness)) {
+      return;
+    }
+    if (path != null && (path.equals("/artifacts") || path.startsWith("/artifacts/"))) {
+      if (artifacts == null) {
+        plain(request, 404, "the artifacts part of this mirror is off\n");
       } else {
-        Readiness.Answer answer = readiness.answer(path);
-        plain(request, answer.status(), answer.body());
+        artifacts.handle(request);
       }
+      return;
+    }
+    if (resolver == null && path != null && path.startsWith("/git/")) {
+      plain(request, 404, "the git part of this mirror is off\n");
       return;
     }
     Matcher git = path == null ? null : GIT_PATH.matcher(path);
     if (git == null || !git.matches()) {
-      plain(request, 403, "this mirror serves git-upload-pack under /git/ and nothing else\n");
+      plain(
+          request,
+          403,
+          "this mirror serves /git/, /artifacts/, /ready and /live, and nothing else\n");
       return;
     }
     String rest = git.group(3);
@@ -170,6 +224,73 @@ final class GitHttpServer {
       return;
     }
     new Exchange(request, mirror.get() + "/" + rest).start();
+  }
+
+  /**
+   * {@code /live} and the readiness doors, answered when {@code request} is one of them; false
+   * otherwise. Static so the image listener answers them the same way when it is the only listener.
+   *
+   * <p>{@code /live} is the image's HEALTHCHECK ({@link Probe}): the server answers, whatever any
+   * part's readiness. {@code /ready}: every part that is on is ready — with only git on, exactly
+   * what it meant before qits-3004. {@code /ready/git}, {@code /ready/artifacts} and {@code
+   * /ready/images}: that part alone, 503 while it is off. Each argument is null when its part is
+   * off.
+   */
+  static boolean doors(
+      HttpServerRequest request, Readiness git, Readiness artifacts, Readiness images) {
+    String path = request.path();
+    if ("/live".equals(path)) {
+      if (request.method() != HttpMethod.GET && request.method() != HttpMethod.HEAD) {
+        plain(request, 405, "GET /live\n");
+      } else {
+        plain(request, 200, "live\n");
+      }
+      return true;
+    }
+    if (path == null || !(path.equals("/ready") || path.startsWith("/ready/"))) {
+      return false;
+    }
+    if (request.method() != HttpMethod.GET && request.method() != HttpMethod.HEAD) {
+      plain(request, 405, "GET " + path + "\n");
+      return true;
+    }
+    switch (path) {
+      case "/ready" -> {
+        // The part is named only when more than one is on: git alone answers as it always did.
+        int on = (git != null ? 1 : 0) + (artifacts != null ? 1 : 0) + (images != null ? 1 : 0);
+        boolean several = on > 1;
+        List<String> reasons = new ArrayList<>();
+        reason(reasons, several ? "git: " : "", git);
+        reason(reasons, several ? "artifacts: " : "", artifacts);
+        reason(reasons, several ? "images: " : "", images);
+        if (reasons.isEmpty()) {
+          plain(request, 200, "ready\n");
+        } else {
+          plain(request, 503, "not ready: " + String.join("; ", reasons) + "\n");
+        }
+      }
+      case "/ready/git" -> part(request, "git", git);
+      case "/ready/artifacts" -> part(request, "artifacts", artifacts);
+      case "/ready/images" -> part(request, "images", images);
+      default -> plain(request, 404, "/ready, /ready/git, /ready/artifacts or /ready/images\n");
+    }
+    return true;
+  }
+
+  private static void reason(List<String> reasons, String label, Readiness readiness) {
+    if (readiness != null && !readiness.ready().getAsBoolean()) {
+      reasons.add(label + readiness.notReadyBecause().get());
+    }
+  }
+
+  private static void part(HttpServerRequest request, String name, Readiness readiness) {
+    if (readiness == null) {
+      plain(request, 503, "the " + name + " part of this mirror is off\n");
+    } else if (readiness.ready().getAsBoolean()) {
+      plain(request, 200, "ready\n");
+    } else {
+      plain(request, 503, "not ready: " + readiness.notReadyBecause().get() + "\n");
+    }
   }
 
   private static void plain(HttpServerRequest request, int status, String body) {

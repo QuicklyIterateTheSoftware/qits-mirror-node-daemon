@@ -34,7 +34,7 @@ make (environment, port, a data directory) ends the process.
   reach `git http-backend`; the operation is checked before the repository, so a push is 403 whether
   or not the repository is held, and the child runs with `http.receivepack=false` besides.
 - **Never proxy.** A repository the mirror does not hold is 404. Whether a node's leases use the
-  mirror at all is the runner's decision, read from `/ready/git` (`/ready` before qits-3005).
+  mirror at all is the runner's decision, read from `/ready/git` (the container's health is only `/live`).
 - **Ready means whole and current**: every repository of the listing held *and* the stream
   connected. Do not loosen either half: a mirror missing a repository fails that clone in every
   workspace, and a disconnected one may serve an origin older than githost's.
@@ -50,10 +50,15 @@ make (environment, port, a data directory) ends the process.
   `GIT_CONFIG_COUNT`; `GitRunner` builds every child's environment from scratch (`PATH`, `HOME`, the
   proxy and CA variables, the fixed `GIT_*` settings) so the client secret in the daemon's own
   environment never reaches a child — neither a sync nor an `http-backend` CGI.
+- **Artifacts: no write path, no stale reads** (qits-3004). Only GET and HEAD under `/artifacts/`;
+  everything else is 405. Only what `ArtifactPaths` positively recognises as immutable is cached —
+  never metadata, a `-SNAPSHOT` file, a packument, `@v/list`/`@latest`/sumdb, a query, or a non-200.
+  When in doubt, forward: a missed cache costs a round trip, a wrong one a wrong build. A cached file
+  appears only by atomic rename; one download per path. The lease's `Authorization` is never read.
 - **Every name from the network is checked as one path segment** (`Repo.SEGMENT`) before it becomes a
   path: the listing's project ids and repository names, and both URL segments of a request.
 
-## The image cache's invariants (qits-3005)
+## The images part's invariants (qits-3005)
 
 - **No write path, and writes are never proxied.** `ImageHttpServer` answers `GET` and `HEAD` of
   `/v2/`, manifests and blobs, and nothing else: every other method, uploads, `tags/list` and the
@@ -75,9 +80,11 @@ make (environment, port, a data directory) ends the process.
 - **The bearer stays on its origin.** Redirects are followed by hand (`RegistryUpstream`), and the
   token goes only to the scheme, host and port it was minted for. The client secret and every token
   stay out of logs and exception messages.
-- **Readiness is per kind.** `/ready/git` keeps the git mirror's "whole and current"; `/ready/images`
-  is listener bound and directory writable; `/ready` is every enabled kind. The runner routes leases
-  on `/ready/git`, so never fold the image cache into git's readiness.
+- **Readiness is per part.** `/ready/images` is listener bound and directory writable, beside
+  `/ready/git` and `/ready/artifacts`; `/ready` is every part that is on, and the container's health
+  is only `/live`. The runner routes each part on its own door, so never fold the image cache into
+  another part's readiness. With git and artifacts both off, the image listener answers `/live` and
+  the doors itself (`GitHttpServer.doors`).
 
 ## Module conventions
 

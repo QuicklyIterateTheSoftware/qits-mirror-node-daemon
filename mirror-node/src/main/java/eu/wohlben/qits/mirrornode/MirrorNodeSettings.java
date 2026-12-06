@@ -8,15 +8,7 @@ import java.util.function.Function;
 
 /**
  * Everything the mirror is told, read from the container environment the system runner hands it
- * (qits-3003's contract, widened by qits-3005's images kind), and nothing derived beyond defaults.
- *
- * <p><b>Two kinds, each switched on its own</b>: the git mirror ({@link #GIT}, on unless said
- * otherwise, so a runner that predates qits-3005 starts the same mirror it always did) and the image
- * cache ({@link #IMAGES}, off unless said). A kind's own variables are required only while it is on:
- * an images-only mirror needs no githost, events or projects url. The client and its token endpoint
- * stay required whichever kind is on, because the image cache answers the platform registry's Bearer
- * challenge with the same client. With neither kind on there is nothing to serve, and the start is
- * refused like a missing variable.
+ * (qits-3003's contract), and nothing derived beyond defaults.
  *
  * <p><b>Read raw, never through SmallRye</b>, as qits-runner-toolkit's {@code RunnerSettings} reads
  * the runner's: the names are the runner's contract, an empty value means missing, and a binary
@@ -28,11 +20,28 @@ import java.util.function.Function;
  * @param clientSecret its secret; never logged, never handed to a git child
  * @param tokenUrl qits-idp's token endpoint, {@code https://idp.qits.<d>/idp/token}
  * @param audience the audience the token is asked for — {@code qits-platform}, as a runner asks
- * @param githostUrl the git base every repository is cloned from, {@code https://githost.qits.<d>/git};
- *     null while git is off
- * @param eventsUrl qits-events' origin, {@code https://events.qits.<d>}; null while git is off
- * @param projectsUrl qits-projects' origin, {@code https://projects.qits.<d>}; null while git is off
+ * @param git whether the git part runs ({@code QITS_MIRROR_NODE_GIT}, on unless set to {@code
+ *     false}, so a container started before the artifacts part existed is unchanged)
+ * @param artifacts whether the artifacts part runs ({@code QITS_MIRROR_NODE_ARTIFACTS}, off unless
+ *     set to {@code true}; qits-3004)
+ * @param images whether the images part runs ({@code QITS_MIRROR_NODE_IMAGES}, off unless set to
+ *     {@code true}; qits-3005): the OCI pull-through cache for the node's buildkitd, on a listener of
+ *     its own ({@link ImageHttpServer})
+ * @param githostUrl the git base every repository is cloned from, {@code
+ *     https://githost.qits.<d>/git}; null when git is off
+ * @param eventsUrl qits-events' origin, {@code https://events.qits.<d>}; null when git is off
+ * @param projectsUrl qits-projects' origin, {@code https://projects.qits.<d>}; null when git is off
  * @param dataDir where the bare mirrors live, {@code <dataDir>/<projectId>/<repoName>.git}
+ * @param registryUrl qits-artifacts' origin, {@code https://registry.qits.<d>}, shared by the
+ *     artifacts part and the images part ({@code /v2/r/}); null when both are off
+ * @param mirrorUrl qits-mirror's origin, {@code https://mirror.qits.<d>}; null when artifacts is off
+ * @param artifactsDir where cached package files live, {@code <artifactsDir>/registry|mirror/<path>}
+ * @param imageMirrorUrl qits-mirror's origin for images, {@code https://mirror.qits.<d>}, behind
+ *     {@code /v2/m/<slug>/}; null when images is off. Its own variable rather than {@code MIRROR_URL}:
+ *     the runner's images contract names it, and each part stays switchable alone
+ * @param imagesDir where cached blobs and manifests live, a volume of its own so either part resets
+ *     alone
+ * @param imagesMaxBytes the image cache's size above which the least-recently-read are evicted
  * @param bindAddress the one address the server listens on. The runner starts the container with
  *     {@code --network host} and passes the lease network's gateway, because that network is {@code
  *     enable_icc=false} (qits-2269) and a container on it could not reach a sibling; listening on
@@ -40,40 +49,34 @@ import java.util.function.Function;
  *     when unset, for a developer's run and the suite.
  * @param port the smart-HTTP port; the runner passes 47380
  * @param syncParallelism how many clones and fetches run at once
- * @param git whether the git mirror runs: its listener, its sync and its event stream
- * @param images whether the image cache runs ({@link ImageHttpServer})
- * @param registryUrl the platform registry's origin, {@code https://registry.qits.<d>}, behind {@code
- *     /v2/r/}; null while images is off
- * @param imageMirrorUrl the platform image mirror's origin, {@code https://mirror.qits.<d>}, behind
- *     {@code /v2/m/<slug>/}; null while images is off
- * @param imagesBindAddress the image cache's own address. The runner passes the build network's
+ * @param imagesBindAddress the images listener's one address. The runner passes the build network's
  *     gateway, because buildkitd on that network is the cache's only client; {@code 0.0.0.0} when
  *     unset
- * @param imagesPort the image cache's port, 47381
- * @param imagesDir where the cached blobs and manifests live, a volume of their own so either kind
- *     resets alone
- * @param imagesMaxBytes the cache's size above which the least-recently-read entries are evicted
+ * @param imagesPort the images listener's port, 47381
  */
 public record MirrorNodeSettings(
     String clientId,
     String clientSecret,
     URI tokenUrl,
     String audience,
+    boolean git,
+    boolean artifacts,
+    boolean images,
     String githostUrl,
     String eventsUrl,
     String projectsUrl,
     Path dataDir,
+    String registryUrl,
+    String mirrorUrl,
+    Path artifactsDir,
+    String imageMirrorUrl,
+    Path imagesDir,
+    long imagesMaxBytes,
     String bindAddress,
     int port,
     int syncParallelism,
-    boolean git,
-    boolean images,
-    String registryUrl,
-    String imageMirrorUrl,
     String imagesBindAddress,
-    int imagesPort,
-    Path imagesDir,
-    long imagesMaxBytes) {
+    int imagesPort) {
 
   public static final String PREFIX = "QITS_MIRROR_NODE_";
   public static final String CLIENT_ID = PREFIX + "CLIENT_ID";
@@ -88,13 +91,16 @@ public record MirrorNodeSettings(
   public static final String PORT = PREFIX + "PORT";
   public static final String SYNC_PARALLELISM = PREFIX + "SYNC_PARALLELISM";
   public static final String GIT = PREFIX + "GIT";
-  public static final String IMAGES = PREFIX + "IMAGES";
+  public static final String ARTIFACTS = PREFIX + "ARTIFACTS";
   public static final String REGISTRY_URL = PREFIX + "REGISTRY_URL";
+  public static final String MIRROR_URL = PREFIX + "MIRROR_URL";
+  public static final String ARTIFACTS_DIR = PREFIX + "ARTIFACTS_DIR";
+  public static final String IMAGES = PREFIX + "IMAGES";
   public static final String IMAGE_MIRROR_URL = PREFIX + "IMAGE_MIRROR_URL";
-  public static final String IMAGES_BIND_ADDRESS = PREFIX + "IMAGES_BIND_ADDRESS";
-  public static final String IMAGES_PORT = PREFIX + "IMAGES_PORT";
   public static final String IMAGES_DIR = PREFIX + "IMAGES_DIR";
   public static final String IMAGES_MAX_BYTES = PREFIX + "IMAGES_MAX_BYTES";
+  public static final String IMAGES_BIND_ADDRESS = PREFIX + "IMAGES_BIND_ADDRESS";
+  public static final String IMAGES_PORT = PREFIX + "IMAGES_PORT";
 
   /** The exit code of a start refused for its environment, the runner toolkit's {@code 2}. */
   public static final int MISCONFIGURED = 2;
@@ -103,14 +109,13 @@ public record MirrorNodeSettings(
   public static final String DEFAULT_AUDIENCE = "qits-platform";
 
   public static final String DEFAULT_DATA_DIR = "/var/lib/qits-mirror-node";
+
+  /** Where the runner mounts {@code qits-system-runner-mirror-artifacts-<id8>}. */
+  public static final String DEFAULT_ARTIFACTS_DIR = "/var/lib/qits-mirror-node-artifacts";
   public static final String DEFAULT_BIND_ADDRESS = "0.0.0.0";
   public static final int DEFAULT_PORT = 8080;
 
-  /** Git on unless said otherwise: a runner from before qits-3005 sets neither switch. */
-  public static final boolean DEFAULT_GIT = true;
-
-  public static final boolean DEFAULT_IMAGES = false;
-  public static final int DEFAULT_IMAGES_PORT = 47381;
+  /** Where the runner mounts {@code qits-system-runner-mirror-images-<id8>}. */
   public static final String DEFAULT_IMAGES_DIR = "/var/lib/qits-mirror-node-images";
 
   /**
@@ -118,6 +123,8 @@ public record MirrorNodeSettings(
    * cache holds what the builder's store may have evicted, and no more than a node gave it already.
    */
   public static final long DEFAULT_IMAGES_MAX_BYTES = 20L * 1024 * 1024 * 1024;
+
+  public static final int DEFAULT_IMAGES_PORT = 47381;
 
   /**
    * Two: the ticket's bound. A clone is network-bound on the node's link and CPU-bound in githost's
@@ -134,10 +141,11 @@ public record MirrorNodeSettings(
 
   public static MirrorNodeSettings parse(Function<String, String> env) throws Invalid {
     boolean git = git(env);
+    boolean artifacts = artifacts(env);
     boolean images = images(env);
-    if (!git && !images) {
+    if (!git && !artifacts && !images) {
       throw new Invalid(
-          "neither " + GIT + " nor " + IMAGES + " is on, so there is nothing to serve");
+          GIT + ", " + ARTIFACTS + " and " + IMAGES + " are all false: there is nothing to serve");
     }
     List<String> missing = new ArrayList<>();
     String clientId = required(env, CLIENT_ID, missing);
@@ -146,19 +154,24 @@ public record MirrorNodeSettings(
     String githostUrl = git ? required(env, GITHOST_URL, missing) : null;
     String eventsUrl = git ? required(env, EVENTS_URL, missing) : null;
     String projectsUrl = git ? required(env, PROJECTS_URL, missing) : null;
-    String registryUrl = images ? required(env, REGISTRY_URL, missing) : null;
+    String registryUrl = artifacts || images ? required(env, REGISTRY_URL, missing) : null;
+    String mirrorUrl = artifacts ? required(env, MIRROR_URL, missing) : null;
     String imageMirrorUrl = images ? required(env, IMAGE_MIRROR_URL, missing) : null;
     if (!missing.isEmpty()) {
       throw new Invalid("the environment does not set " + String.join(", ", missing));
     }
     String audience = optional(env, AUDIENCE);
     String dataDir = optional(env, DATA_DIR);
+    String artifactsDir = optional(env, ARTIFACTS_DIR);
     String imagesDir = optional(env, IMAGES_DIR);
     String bindAddress = bindAddress(env);
     int port = port(env);
     String imagesBindAddress = imagesBindAddress(env);
     int imagesPort = imagesPort(env);
-    if (git && images && port == imagesPort && overlap(bindAddress, imagesBindAddress)) {
+    if ((git || artifacts)
+        && images
+        && port == imagesPort
+        && overlap(bindAddress, imagesBindAddress)) {
       throw new Invalid(
           PORT + " and " + IMAGES_PORT + " are both " + port + " on overlapping addresses");
     }
@@ -167,57 +180,60 @@ public record MirrorNodeSettings(
         clientSecret,
         URI.create(url(TOKEN_URL, tokenUrl)),
         audience == null ? DEFAULT_AUDIENCE : audience,
+        git,
+        artifacts,
+        images,
         git ? url(GITHOST_URL, githostUrl) : null,
         git ? url(EVENTS_URL, eventsUrl) : null,
         git ? url(PROJECTS_URL, projectsUrl) : null,
         Path.of(dataDir == null ? DEFAULT_DATA_DIR : dataDir),
+        registryUrl != null ? url(REGISTRY_URL, registryUrl) : null,
+        artifacts ? url(MIRROR_URL, mirrorUrl) : null,
+        Path.of(artifactsDir == null ? DEFAULT_ARTIFACTS_DIR : artifactsDir),
+        images ? url(IMAGE_MIRROR_URL, imageMirrorUrl) : null,
+        Path.of(imagesDir == null ? DEFAULT_IMAGES_DIR : imagesDir),
+        positiveLong(env, IMAGES_MAX_BYTES, DEFAULT_IMAGES_MAX_BYTES),
         bindAddress,
         port,
         positive(env, SYNC_PARALLELISM, DEFAULT_SYNC_PARALLELISM),
-        git,
-        images,
-        images ? url(REGISTRY_URL, registryUrl) : null,
-        images ? url(IMAGE_MIRROR_URL, imageMirrorUrl) : null,
         imagesBindAddress,
-        imagesPort,
-        Path.of(imagesDir == null ? DEFAULT_IMAGES_DIR : imagesDir),
-        positiveLong(env, IMAGES_MAX_BYTES, DEFAULT_IMAGES_MAX_BYTES));
+        imagesPort);
   }
 
-  /** Whether the git mirror runs; alone, for {@code probe}. */
+  /** Whether the git part runs; alone, for {@code probe}. */
   public static boolean git(Function<String, String> env) throws Invalid {
-    return flag(env, GIT, DEFAULT_GIT);
+    return flag(env, GIT, true);
   }
 
-  /** Whether the image cache runs; alone, for {@code probe}. */
+  /** Whether the artifacts part runs; alone, for {@code probe}. */
+  public static boolean artifacts(Function<String, String> env) throws Invalid {
+    return flag(env, ARTIFACTS, false);
+  }
+
+  /** Whether the images part runs; alone, for {@code probe}. */
   public static boolean images(Function<String, String> env) throws Invalid {
-    return flag(env, IMAGES, DEFAULT_IMAGES);
+    return flag(env, IMAGES, false);
   }
 
-  /** The image cache's bind address alone, for {@code probe}; {@code 0.0.0.0} when unset. */
+  /** The images listener's bind address alone, for {@code probe}; {@code 0.0.0.0} when unset. */
   public static String imagesBindAddress(Function<String, String> env) throws Invalid {
-    return address(env, IMAGES_BIND_ADDRESS);
-  }
-
-  /** The image cache's port alone, for {@code probe}; {@link #DEFAULT_IMAGES_PORT} when unset. */
-  public static int imagesPort(Function<String, String> env) throws Invalid {
-    return portOf(env, IMAGES_PORT, DEFAULT_IMAGES_PORT);
-  }
-
-  /** The bind address alone, for {@code probe}; {@link #DEFAULT_BIND_ADDRESS} when unset. */
-  public static String bindAddress(Function<String, String> env) throws Invalid {
-    return address(env, BIND_ADDRESS);
-  }
-
-  private static String address(Function<String, String> env, String name) throws Invalid {
-    String value = optional(env, name);
+    String value = optional(env, IMAGES_BIND_ADDRESS);
     if (value == null) {
       return DEFAULT_BIND_ADDRESS;
     }
     if (!value.matches("[0-9A-Fa-f.:]+")) {
-      throw new Invalid(name + " is not an IP address: " + value);
+      throw new Invalid(IMAGES_BIND_ADDRESS + " is not an IP address: " + value);
     }
     return value;
+  }
+
+  /** The images listener's port alone, for {@code probe}; {@link #DEFAULT_IMAGES_PORT} when unset. */
+  public static int imagesPort(Function<String, String> env) throws Invalid {
+    int port = positive(env, IMAGES_PORT, DEFAULT_IMAGES_PORT);
+    if (port > 65535) {
+      throw new Invalid(IMAGES_PORT + " is not a port: " + port);
+    }
+    return port;
   }
 
   /** Two bind addresses one port cannot serve both of: the same, or either every interface. */
@@ -227,6 +243,32 @@ public record MirrorNodeSettings(
 
   private static boolean wildcard(String address) {
     return "0.0.0.0".equals(address) || "::".equals(address) || "[::]".equals(address);
+  }
+
+  /** {@code true} or {@code false}, any case; unset or empty is {@code fallback}. */
+  private static boolean flag(Function<String, String> env, String name, boolean fallback)
+      throws Invalid {
+    String value = optional(env, name);
+    if (value == null) {
+      return fallback;
+    }
+    return switch (value.toLowerCase(java.util.Locale.ROOT)) {
+      case "true" -> true;
+      case "false" -> false;
+      default -> throw new Invalid(name + " must be true or false: " + value);
+    };
+  }
+
+  /** The bind address alone, for {@code probe}; {@link #DEFAULT_BIND_ADDRESS} when unset. */
+  public static String bindAddress(Function<String, String> env) throws Invalid {
+    String value = optional(env, BIND_ADDRESS);
+    if (value == null) {
+      return DEFAULT_BIND_ADDRESS;
+    }
+    if (!value.matches("[0-9A-Fa-f.:]+")) {
+      throw new Invalid(BIND_ADDRESS + " is not an IP address: " + value);
+    }
+    return value;
   }
 
   /**
@@ -248,14 +290,9 @@ public record MirrorNodeSettings(
    * environment, but must not need the credentials to ask whether the server is ready.
    */
   public static int port(Function<String, String> env) throws Invalid {
-    return portOf(env, PORT, DEFAULT_PORT);
-  }
-
-  private static int portOf(Function<String, String> env, String name, int fallback)
-      throws Invalid {
-    int port = positive(env, name, fallback);
+    int port = positive(env, PORT, DEFAULT_PORT);
     if (port > 65535) {
-      throw new Invalid(name + " is not a port: " + port);
+      throw new Invalid(PORT + " is not a port: " + port);
     }
     return port;
   }
@@ -267,6 +304,12 @@ public record MirrorNodeSettings(
         + clientId
         + ", tokenUrl="
         + tokenUrl
+        + ", git="
+        + git
+        + ", artifacts="
+        + artifacts
+        + ", images="
+        + images
         + ", githostUrl="
         + githostUrl
         + ", eventsUrl="
@@ -275,28 +318,28 @@ public record MirrorNodeSettings(
         + projectsUrl
         + ", dataDir="
         + dataDir
+        + ", registryUrl="
+        + registryUrl
+        + ", mirrorUrl="
+        + mirrorUrl
+        + ", artifactsDir="
+        + artifactsDir
+        + ", imageMirrorUrl="
+        + imageMirrorUrl
+        + ", imagesDir="
+        + imagesDir
+        + ", imagesMaxBytes="
+        + imagesMaxBytes
         + ", bindAddress="
         + bindAddress
         + ", port="
         + port
         + ", syncParallelism="
         + syncParallelism
-        + ", git="
-        + git
-        + ", images="
-        + images
-        + ", registryUrl="
-        + registryUrl
-        + ", imageMirrorUrl="
-        + imageMirrorUrl
         + ", imagesBindAddress="
         + imagesBindAddress
         + ", imagesPort="
         + imagesPort
-        + ", imagesDir="
-        + imagesDir
-        + ", imagesMaxBytes="
-        + imagesMaxBytes
         + "]";
   }
 
@@ -364,21 +407,5 @@ public record MirrorNodeSettings(
     } catch (NumberFormatException notANumber) {
       throw new Invalid(name + " is not a number: " + value);
     }
-  }
-
-  /** {@code true} or {@code false}, any case; anything else refuses the start, never a guess. */
-  private static boolean flag(Function<String, String> env, String name, boolean fallback)
-      throws Invalid {
-    String value = optional(env, name);
-    if (value == null) {
-      return fallback;
-    }
-    if ("true".equalsIgnoreCase(value)) {
-      return true;
-    }
-    if ("false".equalsIgnoreCase(value)) {
-      return false;
-    }
-    throw new Invalid(name + " must be true or false: " + value);
   }
 }

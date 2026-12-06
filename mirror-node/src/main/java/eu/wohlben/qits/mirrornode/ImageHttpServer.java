@@ -128,7 +128,8 @@ final class ImageHttpServer {
   private final RegistryUpstream upstream;
   private final String registryUrl;
   private final String imageMirrorUrl;
-  private final Readiness readiness;
+  /** This part's readiness when this listener answers the doors (images alone), else null. */
+  private final GitHttpServer.Readiness doors;
   private final ExecutorService workers =
       Executors.newCachedThreadPool(
           r -> Thread.ofPlatform().daemon().name("qits-mirror-node-images").unstarted(r));
@@ -137,7 +138,8 @@ final class ImageHttpServer {
   private HttpServer server;
 
   /**
-   * @param readiness the readiness doors when this listener serves them (git is off), else null
+   * @param doors the images part's readiness when this listener answers {@code /live} and {@code
+   *     /ready…} (git and artifacts both off: there is no other listener), else null
    */
   ImageHttpServer(
       Vertx vertx,
@@ -145,13 +147,13 @@ final class ImageHttpServer {
       RegistryUpstream upstream,
       String registryUrl,
       String imageMirrorUrl,
-      Readiness readiness) {
+      GitHttpServer.Readiness doors) {
     this.vertx = vertx;
     this.store = store;
     this.upstream = upstream;
     this.registryUrl = registryUrl;
     this.imageMirrorUrl = imageMirrorUrl;
-    this.readiness = readiness;
+    this.doors = doors;
   }
 
   Future<HttpServer> listen(int port, String host) {
@@ -193,13 +195,8 @@ final class ImageHttpServer {
   private void onRequest(HttpServerRequest request) {
     String path = request.path() == null ? "" : request.path();
     boolean read = request.method() == HttpMethod.GET || request.method() == HttpMethod.HEAD;
-    if (readiness != null && Readiness.handles(path)) {
-      if (!read) {
-        plain(request, 405, "GET " + path + "\n");
-      } else {
-        Readiness.Answer answer = readiness.answer(path);
-        plain(request, answer.status(), answer.body());
-      }
+    // Images alone: no other listener exists, so /live and /ready… are answered here, as there.
+    if (doors != null && GitHttpServer.doors(request, null, null, doors)) {
       return;
     }
     if (!"/v2".equals(path) && !path.startsWith("/v2/")) {
@@ -261,14 +258,6 @@ final class ImageHttpServer {
 
   private static Target target(String base, String name, String kind, String ref) {
     return new Target(base, name, "manifests".equals(kind), ref);
-  }
-
-  private static void plain(HttpServerRequest request, int status, String body) {
-    request
-        .response()
-        .setStatusCode(status)
-        .putHeader("Content-Type", "text/plain; charset=utf-8")
-        .end(request.method() == HttpMethod.HEAD ? "" : body);
   }
 
   private static void error(HttpServerRequest request, int status, String code, String message) {

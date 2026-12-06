@@ -86,9 +86,7 @@ class MirrorNodeEndToEndTest {
             Duration.ofSeconds(1),
             Duration.ofMillis(200));
     vertx = Vertx.vertx();
-    server =
-        new GitHttpServer(
-            vertx, data, node::servable, Readiness.gitOnly(node::ready, node::notReadyBecause), git);
+    server = new GitHttpServer(vertx, data, node::servable, node::ready, node::notReadyBecause, git);
     port =
         server
             .listen(0, "127.0.0.1")
@@ -123,9 +121,11 @@ class MirrorNodeEndToEndTest {
 
   @Test
   void theMirrorServesUploadPackFollowsPushesAndRefusesEverythingElse() throws Exception {
-    // Nothing read yet: not ready, and the image's healthcheck says so.
+    // Nothing read yet: not ready — but live, which is all the image's healthcheck asks.
     assertEquals(503, get("/ready").statusCode());
-    assertEquals(Probe.NOT_READY, probe());
+    assertEquals(503, get("/ready/git").statusCode());
+    assertEquals(200, get("/live").statusCode());
+    assertEquals(Probe.LIVE, probe());
 
     node.start();
     stream = Thread.ofPlatform().daemon().start(follower);
@@ -137,10 +137,10 @@ class MirrorNodeEndToEndTest {
 
     platform.streamOpen = true;
     await(() -> get("/ready").statusCode() == 200);
-    assertEquals(Probe.READY, probe());
-    // Per kind: git is ready, and the image cache this mirror was not started with is not.
     assertEquals(200, get("/ready/git").statusCode());
-    assertEquals(503, get("/ready/images").statusCode());
+    assertEquals(503, get("/ready/artifacts").statusCode(), "the artifacts part is off");
+    assertEquals(503, get("/ready/images").statusCode(), "the images part is off");
+    assertEquals(Probe.LIVE, probe());
 
     // A clone through the mirror, asking for protocol v2, by project id and with the .git suffix.
     Path work = temp.resolve("work");

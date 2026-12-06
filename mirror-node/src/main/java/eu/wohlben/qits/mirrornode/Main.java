@@ -25,10 +25,10 @@ import org.jboss.logging.Logger;
  * --version} (the release's smoke probe: one line, the binary's name and version) and {@code probe}
  * (the image's {@code HEALTHCHECK}, {@link Probe}).
  *
- * <p>A healthy mirror never exits: a refused listing, a failed clone, a dropped stream and a failed
- * image fill are all retried or answered. Only an environment it cannot start with ends it, with
- * {@link MirrorNodeSettings#MISCONFIGURED} and one sentence, and a port it cannot bind (either
- * kind's), with {@code 1} — the runner's {@code --restart unless-stopped} then starts it again.
+ * <p>A healthy mirror never exits: a refused listing, a failed clone and a dropped stream are all
+ * retried. Only an environment it cannot start with ends it, with {@link
+ * MirrorNodeSettings#MISCONFIGURED} and one sentence, and a port it cannot bind, with {@code 1} — the
+ * runner's {@code --restart unless-stopped} then starts it again.
  */
 @QuarkusMain
 public class Main {
@@ -59,9 +59,6 @@ public class Main {
   /**
    * The mirror, until Quarkus is asked to exit ({@code waitForExit}) or, in the suite, never — the
    * suite builds the pieces itself and uses this only for the refusals.
-   *
-   * <p>Each kind starts only while it is on (qits-3005): with git off there is no git listener, no
-   * listing, no sync and no event stream, and the readiness doors move to the image listener.
    */
   static int run(Vertx vertx, Function<String, String> env, boolean waitForExit)
       throws InterruptedException {
@@ -82,13 +79,13 @@ public class Main {
         return MirrorNodeSettings.MISCONFIGURED;
       }
     }
-    ImageStore images = null;
+    ImageStore imageStore = null;
     if (settings.images()) {
       try {
-        images = ImageStore.open(settings.imagesDir(), settings.imagesMaxBytes());
+        imageStore = ImageStore.open(settings.imagesDir(), settings.imagesMaxBytes());
       } catch (IOException e) {
         LOG.errorf(
-            "%s cannot start: the image cache %s cannot be opened (%s). Exiting.",
+            "%s cannot start: the images directory %s cannot be opened (%s). Exiting.",
             MirrorNodeBinary.NAME, settings.imagesDir(), e.getMessage());
         return MirrorNodeSettings.MISCONFIGURED;
       }
@@ -100,24 +97,22 @@ public class Main {
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
-
+    Bearer bearer =
+        new Bearer(
+            http,
+            settings.tokenUrl(),
+            settings.clientId(),
+            settings.clientSecret(),
+            settings.audience(),
+            System::currentTimeMillis);
+    // Clones of githost's largest repositories over a slow node link run for many minutes; the
+    // low-speed pair, not this, is what ends a stalled one (GitRunner).
+    GitRunner git =
+        new GitRunner(
+            "git", GitRunner.daemonEnvironment(System.getenv()), Duration.ofMinutes(60));
+    // With git off, none of the git half exists: no store, no listing, no stream.
     MirrorNode node = null;
-    GitRunner git = null;
-    Bearer bearer = null;
     if (settings.git()) {
-      bearer =
-          new Bearer(
-              http,
-              settings.tokenUrl(),
-              settings.clientId(),
-              settings.clientSecret(),
-              settings.audience(),
-              System::currentTimeMillis);
-      // Clones of githost's largest repositories over a slow node link run for many minutes; the
-      // low-speed pair, not this, is what ends a stalled one (GitRunner).
-      git =
-          new GitRunner(
-              "git", GitRunner.daemonEnvironment(System.getenv()), Duration.ofMinutes(60));
       MirrorStore store = new MirrorStore(settings.dataDir(), settings.githostUrl(), git, bearer);
       node =
           new MirrorNode(
@@ -128,46 +123,82 @@ public class Main {
               MirrorNode.MAX_RETRY,
               MirrorNode.LISTING_RETRY);
     }
+    ArtifactsProxy artifacts = null;
+    if (settings.artifacts()) {
+      artifacts =
+          new ArtifactsProxy(
+              vertx,
+              new ArtifactStore(settings.artifactsDir()),
+              settings.registryUrl(),
+              settings.mirrorUrl(),
+              ArtifactsProxy.client(),
+              bearer,
+              ArtifactsProxy.TIMEOUT);
+      try {
+        artifacts.start();
+      } catch (IOException e) {
+        LOG.errorf(
+            "%s cannot start: the artifacts directory %s cannot be created (%s). Exiting.",
+            MirrorNodeBinary.NAME, settings.artifactsDir(), e.getMessage());
+        artifacts.stop();
+        return MirrorNodeSettings.MISCONFIGURED;
+      }
+    }
     MirrorNode gitNode = node;
-    ImageHttpServer[] imageServer = new ImageHttpServer[1];
-    Readiness readiness =
-        new Readiness(
-            settings.git(),
-            gitNode == null
-                ? () -> "off"
-                : Readiness.fromPair(gitNode::ready, gitNode::notReadyBecause),
-            settings.images(),
-            () -> imageServer[0] == null ? "not started" : imageServer[0].notReadyBecause());
-
-    GitHttpServer gitServer = null;
-    if (settings.git()) {
-      gitServer = new GitHttpServer(vertx, settings.dataDir(), node::servable, readiness, git);
+    // The images part (qits-3005) listens on a port of its own, buildkitd's; its readiness is one
+    // more part of /ready, wherever /ready is served.
+    ImageHttpServer[] images = new ImageHttpServer[1];
+    GitHttpServer.Readiness imagesReadiness =
+        settings.images()
+            ? new GitHttpServer.Readiness(
+                () -> images[0] != null && images[0].notReadyBecause() == null,
+                () -> images[0] == null ? "not started" : images[0].notReadyBecause())
+            : null;
+    // The git listener exists while git or artifacts is on; with images alone, the image listener
+    // answers /live and /ready… itself.
+    boolean mainListener = settings.git() || settings.artifacts();
+    GitHttpServer server = null;
+    if (mainListener) {
+      server =
+          new GitHttpServer(
+              vertx,
+              settings.dataDir(),
+              gitNode == null ? null : gitNode::servable,
+              gitNode == null
+                  ? null
+                  : new GitHttpServer.Readiness(gitNode::ready, gitNode::notReadyBecause),
+              artifacts,
+              imagesReadiness,
+              git);
       if (!listen(
-          gitServer.listen(settings.port(), settings.bindAddress()),
+          server.listen(settings.port(), settings.bindAddress()),
           settings.bindAddress(),
           settings.port())) {
         return 1;
       }
       LOG.infof(
-          "serving git-upload-pack on %s:%d; /ready/git answers 503 until synced",
-          settings.bindAddress(), settings.port());
+          "serving%s%s on %s:%d; /ready answers 503 until every part that is on is ready",
+          settings.git() ? " git-upload-pack" : "",
+          settings.artifacts() ? " artifacts" : "",
+          settings.bindAddress(),
+          settings.port());
     }
     if (settings.images()) {
-      imageServer[0] =
+      images[0] =
           new ImageHttpServer(
               vertx,
-              images,
+              imageStore,
               new RegistryUpstream(
                   http, settings.clientId(), settings.clientSecret(), System::currentTimeMillis),
               settings.registryUrl(),
               settings.imageMirrorUrl(),
-              settings.git() ? null : readiness);
+              mainListener ? null : imagesReadiness);
       if (!listen(
-          imageServer[0].listen(settings.imagesPort(), settings.imagesBindAddress()),
+          images[0].listen(settings.imagesPort(), settings.imagesBindAddress()),
           settings.imagesBindAddress(),
           settings.imagesPort())) {
-        if (gitServer != null) {
-          gitServer.close();
+        if (server != null) {
+          server.close();
         }
         return 1;
       }
@@ -181,14 +212,14 @@ public class Main {
 
     EventFollower follower = null;
     Thread stream = null;
-    if (settings.git()) {
-      node.start();
+    if (gitNode != null) {
+      gitNode.start();
       follower =
           new EventFollower(
               http,
               settings.eventsUrl(),
               bearer,
-              node,
+              gitNode,
               EventFollower.IDLE_LIMIT,
               EventFollower.FIRST_BACKOFF,
               EventFollower.MAX_BACKOFF);
@@ -201,14 +232,17 @@ public class Main {
       follower.stop();
       stream.join(5000);
     }
-    if (node != null) {
-      node.stop();
+    if (gitNode != null) {
+      gitNode.stop();
     }
-    if (gitServer != null) {
-      gitServer.close();
+    if (artifacts != null) {
+      artifacts.stop();
     }
-    if (imageServer[0] != null) {
-      imageServer[0].close();
+    if (server != null) {
+      server.close();
+    }
+    if (images[0] != null) {
+      images[0].close();
     }
     return 0;
   }

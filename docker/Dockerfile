@@ -85,29 +85,34 @@ COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /qits-mirror-n
 # between two builds of one tag. A bare Docker Hub name on purpose — the platform's builder rewrites
 # docker.io to its mirror.
 #
-# NON-ROOT, like every other image on the estate: uid 10001, which owns both state directories — the
-# git mirrors' /var/lib/qits-mirror-node and the image cache's /var/lib/qits-mirror-node-images
-# (qits-3005), each a named volume of its own so either kind resets alone. Docker seeds a fresh named
-# volume from whatever the image has at the mount path, ownership included, so the runner's volumes
-# arrive writable by the mirror without a chown of its own. The image cache needs nothing from the
-# base: it is the binary's own HTTP client and server, and an images-only mirror never runs git.
+# NON-ROOT, like every other image on the estate: uid 10001, which owns the state directory. Docker
+# seeds a fresh named volume from whatever the image has at the mount path, ownership included, so
+# the runner's state volume arrives writable by the mirror without a chown of its own. The same holds
+# for the artifacts cache (qits-3004): the runner mounts qits-system-runner-mirror-artifacts-<id8> at
+# /var/lib/qits-mirror-node-artifacts, so that directory exists here, owned by 10001, too — without
+# it the fresh volume would be root's and /ready/artifacts would never answer 200.
 #
-# THE HEALTHCHECK IS THE READINESS: `qits-mirror-node probe` asks the daemon's own /ready — every
-# kind the container was started with: git ready once every repository is held and the event stream
-# is connected, images once its listener is bound and its directory writable. It asks the git
-# listener while git is on and the image listener otherwise. The runner routes leases on
-# /ready/git alone; Docker's health is the whole. The binary's probe, not curl:
-# the image carries no HTTP client of its own. The start period covers only the process coming up —
-# the initial sync of a whole estate takes longer, and an `unhealthy` mirror is simply one the
-# runner does not route to yet; Docker restarts nothing for it.
+# THE HEALTHCHECK IS LIVENESS, NOT READINESS (qits-3004): `qits-mirror-node probe` asks the daemon's
+# own /live, 200 whenever the server answers. The two parts (git, artifacts) are ready independently,
+# so a health meaning /ready would couple them; the runner probes /ready/git and /ready/artifacts
+# itself before it routes each part. The binary's probe, not curl: the image carries no HTTP client
+# of its own. The start period covers only the process coming up; Docker restarts nothing for an
+# `unhealthy` container.
+# The images cache (qits-3005) likewise: the runner mounts qits-system-runner-mirror-images-<id8> at
+# /var/lib/qits-mirror-node-images, so it exists here owned by 10001 as well. It needs nothing else
+# from the base — the binary's own HTTP client and server — and an images-only mirror never runs git;
+# with git and artifacts both off, /live is answered on the image listener (probe asks it there).
 FROM alpine:3.22 AS image
 RUN apk add --no-cache git git-daemon \
  && test -x "$(git --exec-path)/git-http-backend" \
  && addgroup -S -g 10001 qits-mirror \
  && adduser -S -D -u 10001 -G qits-mirror -h /home/qits-mirror qits-mirror \
- && mkdir -p /var/lib/qits-mirror-node /var/lib/qits-mirror-node-images \
- && chown 10001:10001 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-images \
- && chmod 750 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-images
+ && mkdir -p /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+      /var/lib/qits-mirror-node-images \
+ && chown 10001:10001 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+      /var/lib/qits-mirror-node-images \
+ && chmod 750 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+      /var/lib/qits-mirror-node-images
 COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /usr/local/bin/qits-mirror-node
 ENV QITS_MIRROR_NODE_DATA_DIR=/var/lib/qits-mirror-node \
     QITS_MIRROR_NODE_IMAGES_DIR=/var/lib/qits-mirror-node-images
