@@ -25,7 +25,8 @@ required variable exits `2` with one sentence. The release's QA step runs the bu
 `env -i` to prove it.
 
 **A healthy mirror never exits.** A refused listing, a failed clone, a refused or dropped stream are
-retried with a backoff; only a start it cannot make (environment, port) ends the process.
+retried with a backoff, and a failed image fill is answered to its client; only a start it cannot
+make (environment, port, a data directory) ends the process.
 
 ## The mirror's invariants
 
@@ -33,7 +34,7 @@ retried with a backoff; only a start it cannot make (environment, port) ends the
   reach `git http-backend`; the operation is checked before the repository, so a push is 403 whether
   or not the repository is held, and the child runs with `http.receivepack=false` besides.
 - **Never proxy.** A repository the mirror does not hold is 404. Whether a node's leases use the
-  mirror at all is the runner's decision, read from `/ready` through the container's health.
+  mirror at all is the runner's decision, read from `/ready/git` (`/ready` before qits-3005).
 - **Ready means whole and current**: every repository of the listing held *and* the stream
   connected. Do not loosen either half: a mirror missing a repository fails that clone in every
   workspace, and a disconnected one may serve an origin older than githost's.
@@ -52,12 +53,38 @@ retried with a backoff; only a start it cannot make (environment, port) ends the
 - **Every name from the network is checked as one path segment** (`Repo.SEGMENT`) before it becomes a
   path: the listing's project ids and repository names, and both URL segments of a request.
 
+## The image cache's invariants (qits-3005)
+
+- **No write path, and writes are never proxied.** `ImageHttpServer` answers `GET` and `HEAD` of
+  `/v2/`, manifests and blobs, and nothing else: every other method, uploads, `tags/list` and the
+  catalog are `405` before any upstream is asked. Do not add a forwarding branch "for completeness" —
+  BuildKit never pushes to a mirror, and a push that reached here would be a misconfiguration to
+  refuse, not to serve.
+- **Content-addressed, and verified before it is held.** A blob or a digest-addressed manifest is
+  stored at `blobs/sha256/<hex>` only after its sha256 matched the digest asked; a fill writes to
+  `tmp/` and is renamed into place (`ImageStore.Fill.commit`) or deleted. A held file is therefore
+  always servable without upstream. Never write into `blobs/` any other way.
+- **Tags are never stale.** A manifest asked by tag always goes upstream, and an upstream failure is
+  the client's failure. Never answer a tag from what is held, not even "while upstream is down":
+  BuildKit falls through to the next mirror on an error, and a stale tag would build the wrong image
+  silently.
+- **Errors pass through, so BuildKit falls through.** An upstream refusal keeps its status, a
+  connection failure is `502`; no upstream `WWW-Authenticate` reaches a client.
+- **One fill per digest; never evict what is being served or filled.** `ImageStore` pins a digest
+  for the length of a send and holds every running fill; eviction skips both.
+- **The bearer stays on its origin.** Redirects are followed by hand (`RegistryUpstream`), and the
+  token goes only to the scheme, host and port it was minted for. The client secret and every token
+  stay out of logs and exception messages.
+- **Readiness is per kind.** `/ready/git` keeps the git mirror's "whole and current"; `/ready/images`
+  is listener bound and directory writable; `/ready` is every enabled kind. The runner routes leases
+  on `/ready/git`, so never fold the image cache into git's readiness.
+
 ## Module conventions
 
 `eu.wohlben.qits.mirrornode`, one module (`mirror-node`). **`Main` is the only CDI bean.**
 Everything below it is a plain class taking its collaborators as constructor arguments — which is
-what lets `MirrorNodeEndToEndTest` wire the whole mirror against stand-ins exactly as `Main.run`
-wires it. `--version` and `probe` are answered before Quarkus starts.
+what lets `MirrorNodeEndToEndTest` and `ImageCacheEndToEndTest` wire the whole mirror against
+stand-ins exactly as `Main.run` wires it. `--version` and `probe` are answered before Quarkus starts.
 
 ## Testing
 
@@ -67,8 +94,10 @@ under test *is* the integration: the end-to-end test runs real git against a sta
 token endpoint and the event stream, on one loopback port, every door but the token endpoint
 refusing a request without the minted bearer). Its git is hermetic (`Gits.environment`:
 `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), so neither a developer's nor a workspace's
-git configuration reaches it. Anything OS-dependent is `@EnabledOnOs(OS.LINUX)`. Test names are
-sentences describing the behaviour.
+git configuration reaches it. The image cache's end-to-end test runs against `StandInRegistry`, a
+Vert.x registry that challenges every `/v2/` request with a `Bearer` realm and answers the realm only
+for the client's HTTP Basic, with a second port as redirect storage. Anything OS-dependent is
+`@EnabledOnOs(OS.LINUX)`. Test names are sentences describing the behaviour.
 
 ## Releasing
 
