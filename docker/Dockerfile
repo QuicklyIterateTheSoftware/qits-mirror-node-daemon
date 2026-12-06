@@ -85,13 +85,18 @@ COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /qits-mirror-n
 # between two builds of one tag. A bare Docker Hub name on purpose — the platform's builder rewrites
 # docker.io to its mirror.
 #
-# NON-ROOT, like every other image on the estate: uid 10001, which owns the state directory. Docker
-# seeds a fresh named volume from whatever the image has at the mount path, ownership included, so
-# the runner's state volume arrives writable by the mirror without a chown of its own.
+# NON-ROOT, like every other image on the estate: uid 10001, which owns both state directories — the
+# git mirrors' /var/lib/qits-mirror-node and the image cache's /var/lib/qits-mirror-node-images
+# (qits-3005), each a named volume of its own so either kind resets alone. Docker seeds a fresh named
+# volume from whatever the image has at the mount path, ownership included, so the runner's volumes
+# arrive writable by the mirror without a chown of its own. The image cache needs nothing from the
+# base: it is the binary's own HTTP client and server, and an images-only mirror never runs git.
 #
-# THE HEALTHCHECK IS THE READINESS: `qits-mirror-node probe` asks the daemon's own /ready (200 once
-# every repository is held and the event stream is connected), so the container is `healthy` exactly
-# when workspaces may clone from it, and the runner reads nothing else. The binary's probe, not curl:
+# THE HEALTHCHECK IS THE READINESS: `qits-mirror-node probe` asks the daemon's own /ready — every
+# kind the container was started with: git ready once every repository is held and the event stream
+# is connected, images once its listener is bound and its directory writable. It asks the git
+# listener while git is on and the image listener otherwise. The runner routes leases on
+# /ready/git alone; Docker's health is the whole. The binary's probe, not curl:
 # the image carries no HTTP client of its own. The start period covers only the process coming up —
 # the initial sync of a whole estate takes longer, and an `unhealthy` mirror is simply one the
 # runner does not route to yet; Docker restarts nothing for it.
@@ -100,11 +105,12 @@ RUN apk add --no-cache git git-daemon \
  && test -x "$(git --exec-path)/git-http-backend" \
  && addgroup -S -g 10001 qits-mirror \
  && adduser -S -D -u 10001 -G qits-mirror -h /home/qits-mirror qits-mirror \
- && mkdir -p /var/lib/qits-mirror-node \
- && chown 10001:10001 /var/lib/qits-mirror-node \
- && chmod 750 /var/lib/qits-mirror-node
+ && mkdir -p /var/lib/qits-mirror-node /var/lib/qits-mirror-node-images \
+ && chown 10001:10001 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-images \
+ && chmod 750 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-images
 COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /usr/local/bin/qits-mirror-node
-ENV QITS_MIRROR_NODE_DATA_DIR=/var/lib/qits-mirror-node
+ENV QITS_MIRROR_NODE_DATA_DIR=/var/lib/qits-mirror-node \
+    QITS_MIRROR_NODE_IMAGES_DIR=/var/lib/qits-mirror-node-images
 USER 10001:10001
 WORKDIR /var/lib/qits-mirror-node
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=2 \
