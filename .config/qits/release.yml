@@ -13,13 +13,24 @@ artifacts:
   # No deployments.yml beside this file, on purpose: nothing deploys this image. The runner starts
   # it, and qits-system pins which tag.
   - { type: docker, name: qits/qits-mirror-node, sbom: out/sbom.json }
+  # THE PIN JAR (qits-3010) — qits-system-runner-daemon's system-runner-protocol arrangement without
+  # the protocol. `mirror-node-image` carries `MirrorNodeImage.VERSION`, filtered from
+  # `${project.version}` at build time, so the jar's version IS the tag of the image above.
+  # qits-system-service pins this coordinate in its pom and names the ack's `nodeMirror` image from
+  # the constant, so qits-maintenance moves the pin like any internal library instead of a hand edit
+  # of a literal reference. AFTER the image, always: a jar that resolves before its image exists is
+  # a pin pointing at nothing.
+  #
+  # qits-ci submits this `sbom:` from whichever release step holds the file — the maven step below,
+  # where `makeBom` writes it — and checks on the last step that it reached the store.
+  - { type: maven, name: "eu.wohlben.qits:qits-mirror-node-image", path: mirror-node-image, sbom: mirror-node-image/target/sbom.json }
 
 # NO `contracts:`. The mirror calls qits-idp's token endpoint, qits-projects' two listing doors and
 # qits-events' stream, and pacts none of them yet; it serves no HTTP door any qits component calls.
 
-# AN IMAGE FROM A DAEMON TREE, WHICH NO ARCHETYPE PUBLISHES — qits-system-runner-daemon's shape
-# without its pin jar: `daemon` names the family (the repository is a daemon, a static musl binary),
-# and both slots are declared here, so qits-ci composes no archetype slot of its own.
+# AN IMAGE AND A PIN JAR FROM A DAEMON TREE, WHICH NO ARCHETYPE PUBLISHES — qits-system-runner-
+# daemon's shape: `daemon` names the family (the repository is a daemon, a static musl binary), and
+# both slots are declared here, so qits-ci composes no archetype slot of its own.
 #
 # THE QA HALF, for two things a compile does not do: the JVM suite (real git and a real `git
 # http-backend` stand-in for githost; maven-base carries git-daemon, which is where Alpine keeps
@@ -109,8 +120,11 @@ release-request:
       [ "$code" = 2 ] || { echo "the mirror binary started with no environment exited $code, expected 2" >&2; exit 1; }
       echo "qits-mirror-node built: $printed, $(sha256sum "$binary" | cut -d' ' -f1)"
 
-# THE RELEASE HALF: one artifact leaves this tree, the image. `push=true` is the publish; the SBOM
-# export after it comes out of the same build, every layer a cache hit.
+# THE RELEASE HALF: two artifacts of two kinds leave this tree. The first step pushes the image
+# (`push=true` is the publish; the SBOM export after it comes out of the same build, every layer a
+# cache hit); the second builds the pin jar, deliberately AFTER the push — the jar is what tells
+# qits-system which image to hand out, so a jar that resolves before its image is in the registry is
+# a pin pointing at nothing.
 release:
   - image: qits/build-images/ci-base:latest
     build: true
@@ -167,3 +181,17 @@ release:
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
         --output type=local,dest=out
+
+  - image: qits/build-images/maven-base:latest
+    timeout-seconds: 1800
+    script: |
+      # NO DEPLOY HERE: the CLI publishes this coordinate from the postlude, off the jar this step
+      # leaves in target/. This step only has to build it, and the module depends on nothing but
+      # the parent, so Central through qits-mirror is all it resolves. THE ADDRESS IS CODE
+      # (qits-731). `wohlben.eu` covers a qits-ci too old to inject $QITS_DOMAIN.
+      qits_domain=${QITS_DOMAIN:-wohlben.eu}
+      export QITS_MAVEN_CENTRAL_URL="https://mirror.qits.$qits_domain/mirror/maven/central"
+      ./mvnw -B -ntp -s .qits-maven-settings.xml -pl mirror-node-image -am package -DskipTests
+      ./mvnw -B -ntp -s .qits-maven-settings.xml -pl mirror-node-image -DskipTests \
+        org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
+        -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6

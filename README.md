@@ -123,15 +123,18 @@ exits `1`. Nothing else ends it: a refused listing, a failed clone and a dropped
 
 ```
 pom.xml                      standalone root (Quarkus 3.40.1, Java 25)
+mirror-node-image/           the pin jar eu.wohlben.qits:qits-mirror-node-image (MirrorNodeImage)
 mirror-node/                 the binary: eu.wohlben.qits.mirrornode
 docker/Dockerfile            native build → alpine + git + git-daemon, uid 10001, HEALTHCHECK
 docker/Dockerfile.musl-builder   a copy of qits-ci-daemon's toolchain
-.config/qits/release.yml     archetype daemon; publishes the docker artifact qits/qits-mirror-node
+.config/qits/release.yml     archetype daemon; publishes the docker artifact qits/qits-mirror-node,
+                             then the pin jar
 .config/qits/repository.yml  archetype DAEMON
 ```
 
 No `deployments.yml`: nothing deploys this image. The runner starts it, and qits-system pins the tag
-(`qits.system.targets.node-mirror-image`).
+by depending on `qits-mirror-node-image` (qits-3010): the jar's version is the image's tag, so the
+maintenance bump of that pom pin is what moves the image every gitMirror target runs.
 
 ## Building and testing
 

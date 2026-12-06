@@ -72,9 +72,11 @@ sentences describing the behaviour.
 
 ## Releasing
 
-`.config/qits/release.yml` declares both slots of the `daemon` archetype and one artifact, the image
-`qits/qits-mirror-node` with its SBOM. The image reaches nodes only through qits-system's pin
-`qits.system.targets.node-mirror-image`, moved by the maintenance bump after the first adoption.
+`.config/qits/release.yml` declares both slots of the `daemon` archetype and two artifacts: the image
+`qits/qits-mirror-node` with its SBOM, and after it the pin jar `eu.wohlben.qits:qits-mirror-node-image`
+(qits-3010), whose `MirrorNodeImage.VERSION` is that image's tag. The image reaches nodes only through
+qits-system-service's pom pin on that jar, moved by the maintenance bump after the first adoption;
+`qits.system.targets.node-mirror-image` there is only a deployment override.
 There is no `deployments.yml` and must not be one: nothing deploys this image.
 
 ## Formatting

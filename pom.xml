@@ -8,7 +8,8 @@
          repository's names: the quarkus-bom import and the compiler/surefire pins, and nothing else.
          Unlike qits-system-runner-daemon it declares no platform maven repository: the binary is
          built on Quarkus alone (no qits-runner-toolkit, no published protocol), so a clone of this
-         repo alone must `./mvnw verify` green against Central.
+         repo alone must `./mvnw verify` green against Central. It publishes one jar of its own,
+         mirror-node-image (qits-3010), and that jar depends on nothing.
 
          The version is 1.0.0-SNAPSHOT until the first release stamps it; the release flow rewrites
          every <version> here to the tag it cuts, and the image is pushed under that tag. -->
@@ -18,6 +19,9 @@
     <packaging>pom</packaging>
 
     <modules>
+        <!-- The pin jar (qits-3010): framework-free, published as eu.wohlben.qits:qits-mirror-node-image
+             so qits-system-service pins the image by a pom property the maintenance bump moves. -->
+        <module>mirror-node-image</module>
         <module>mirror-node</module>
     </modules>
 

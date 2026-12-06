@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>eu.wohlben.qits</groupId>
+        <artifactId>qits-mirror-node</artifactId>
+        <version>2026.1204.172650</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <!-- PUBLISHED COORDINATES: `eu.wohlben.qits:qits-*` is what every artifact this platform
+         releases is called. The group is the parent's here, written out anyway so the coordinate
+         release.yml publishes reads in one place. -->
+    <groupId>eu.wohlben.qits</groupId>
+    <artifactId>qits-mirror-node-image</artifactId>
+
+    <!-- THE NODE MIRROR'S IMAGE PIN (qits-3010): MirrorNodeImage.VERSION is this reactor's
+         ${project.version}, filtered in at build time, so the jar's version IS the tag of the
+         qits/qits-mirror-node image the same release pushes. qits-system-service pins this
+         coordinate in its pom and names the image in every ack from the constant, so the pin moves
+         by the maintenance bump of one pom property, gated by qits-system's own release request,
+         instead of by a hand edit of a literal image reference.
+
+         The arrangement of qits-system-runner-daemon's system-runner-protocol and
+         qits-workspace-daemon's workspace-daemon-protocol, but with no protocol beside it: nothing
+         speaks to the mirror on a wire qits-system compiles against.
+
+         NO DEPENDENCIES, and never one: qits-system-service links this jar, so anything declared
+         here lands on its classpath. -->
+
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- FILTERING IS ON FOR THIS MODULE'S ONE RESOURCE AND NOTHING ELSE, mirror-node's own
+             arrangement. MirrorNodeImage refuses an unfiltered value, so switching this block off
+             fails loudly rather than publishing the literal `${project.version}` as an image tag. -->
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>eu/wohlben/qits/mirrornode/image/mirror-node-image.properties</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>eu/wohlben/qits/mirrornode/image/mirror-node-image.properties</exclude>
+                </excludes>
+            </resource>
+        </resources>
+        <plugins>
+            <plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>
