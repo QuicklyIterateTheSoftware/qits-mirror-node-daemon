@@ -121,9 +121,11 @@ class MirrorNodeEndToEndTest {
 
   @Test
   void theMirrorServesUploadPackFollowsPushesAndRefusesEverythingElse() throws Exception {
-    // Nothing read yet: not ready, and the image's healthcheck says so.
+    // Nothing read yet: not ready — but live, which is all the image's healthcheck asks.
     assertEquals(503, get("/ready").statusCode());
-    assertEquals(Probe.NOT_READY, probe());
+    assertEquals(503, get("/ready/git").statusCode());
+    assertEquals(200, get("/live").statusCode());
+    assertEquals(Probe.LIVE, probe());
 
     node.start();
     stream = Thread.ofPlatform().daemon().start(follower);
@@ -135,7 +137,9 @@ class MirrorNodeEndToEndTest {
 
     platform.streamOpen = true;
     await(() -> get("/ready").statusCode() == 200);
-    assertEquals(Probe.READY, probe());
+    assertEquals(200, get("/ready/git").statusCode());
+    assertEquals(503, get("/ready/artifacts").statusCode(), "the artifacts part is off");
+    assertEquals(Probe.LIVE, probe());
 
     // A clone through the mirror, asking for protocol v2, by project id and with the .git suffix.
     Path work = temp.resolve("work");

@@ -79,4 +79,62 @@ class MirrorNodeSettingsTest {
       assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get), bad.getKey());
     }
   }
+
+  @Test
+  void gitIsOnAndArtifactsOffUnlessSaidOtherwise() throws Exception {
+    MirrorNodeSettings settings = MirrorNodeSettings.parse(runnerEnvironment()::get);
+    assertTrue(settings.git());
+    assertFalse(settings.artifacts());
+    assertEquals(null, settings.registryUrl());
+    assertEquals(Path.of("/var/lib/qits-mirror-node-artifacts"), settings.artifactsDir());
+  }
+
+  @Test
+  void artifactsAloneNeedsTheTwoUpstreamsButNoneOfGitsUrls() throws Exception {
+    Map<String, String> env = runnerEnvironment();
+    env.remove("QITS_MIRROR_NODE_GITHOST_URL");
+    env.remove("QITS_MIRROR_NODE_EVENTS_URL");
+    env.remove("QITS_MIRROR_NODE_PROJECTS_URL");
+    env.put("QITS_MIRROR_NODE_GIT", "false");
+    env.put("QITS_MIRROR_NODE_ARTIFACTS", "TRUE");
+    var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
+    assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_REGISTRY_URL"), refused.getMessage());
+    assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_MIRROR_URL"), refused.getMessage());
+    assertFalse(refused.getMessage().contains("GITHOST"), refused.getMessage());
+
+    env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org/");
+    env.put("QITS_MIRROR_NODE_MIRROR_URL", "https://mirror.qits.example.org");
+    env.put("QITS_MIRROR_NODE_ARTIFACTS_DIR", "/srv/artifacts");
+    MirrorNodeSettings settings = MirrorNodeSettings.parse(env::get);
+    assertFalse(settings.git());
+    assertTrue(settings.artifacts());
+    assertEquals("https://registry.qits.example.org", settings.registryUrl(), "no trailing slash");
+    assertEquals("https://mirror.qits.example.org", settings.mirrorUrl());
+    assertEquals(Path.of("/srv/artifacts"), settings.artifactsDir());
+    assertEquals(null, settings.githostUrl());
+  }
+
+  @Test
+  void bothPartsOnNeedEveryUrlAndTheCredentialsAlways() {
+    Map<String, String> env = runnerEnvironment();
+    env.put("QITS_MIRROR_NODE_ARTIFACTS", "true");
+    env.remove("QITS_MIRROR_NODE_PROJECTS_URL");
+    env.remove("QITS_MIRROR_NODE_TOKEN_URL");
+    var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
+    for (String name :
+        new String[] {"PROJECTS_URL", "TOKEN_URL", "REGISTRY_URL", "MIRROR_URL"}) {
+      assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_" + name), refused.getMessage());
+    }
+  }
+
+  @Test
+  void aFlagThatIsNotABooleanOrBothPartsOffRefusesTheStart() throws Exception {
+    Map<String, String> env = runnerEnvironment();
+    env.put("QITS_MIRROR_NODE_ARTIFACTS", "yes");
+    assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
+    env.put("QITS_MIRROR_NODE_ARTIFACTS", "false");
+    env.put("QITS_MIRROR_NODE_GIT", "false");
+    assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
+    assertEquals(MirrorNodeSettings.MISCONFIGURED, Main.run(null, env::get, false));
+  }
 }

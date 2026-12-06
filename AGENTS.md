@@ -33,7 +33,7 @@ retried with a backoff; only a start it cannot make (environment, port) ends the
   reach `git http-backend`; the operation is checked before the repository, so a push is 403 whether
   or not the repository is held, and the child runs with `http.receivepack=false` besides.
 - **Never proxy.** A repository the mirror does not hold is 404. Whether a node's leases use the
-  mirror at all is the runner's decision, read from `/ready` through the container's health.
+  mirror at all is the runner's decision, read from `/ready/git` (the container's health is only `/live`).
 - **Ready means whole and current**: every repository of the listing held *and* the stream
   connected. Do not loosen either half: a mirror missing a repository fails that clone in every
   workspace, and a disconnected one may serve an origin older than githost's.
@@ -49,6 +49,11 @@ retried with a backoff; only a start it cannot make (environment, port) ends the
   `GIT_CONFIG_COUNT`; `GitRunner` builds every child's environment from scratch (`PATH`, `HOME`, the
   proxy and CA variables, the fixed `GIT_*` settings) so the client secret in the daemon's own
   environment never reaches a child — neither a sync nor an `http-backend` CGI.
+- **Artifacts: no write path, no stale reads** (qits-3004). Only GET and HEAD under `/artifacts/`;
+  everything else is 405. Only what `ArtifactPaths` positively recognises as immutable is cached —
+  never metadata, a `-SNAPSHOT` file, a packument, `@v/list`/`@latest`/sumdb, a query, or a non-200.
+  When in doubt, forward: a missed cache costs a round trip, a wrong one a wrong build. A cached file
+  appears only by atomic rename; one download per path. The lease's `Authorization` is never read.
 - **Every name from the network is checked as one path segment** (`Repo.SEGMENT`) before it becomes a
   path: the listing's project ids and repository names, and both URL segments of a request.
 

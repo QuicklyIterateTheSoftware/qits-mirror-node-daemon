@@ -87,22 +87,25 @@ COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /qits-mirror-n
 #
 # NON-ROOT, like every other image on the estate: uid 10001, which owns the state directory. Docker
 # seeds a fresh named volume from whatever the image has at the mount path, ownership included, so
-# the runner's state volume arrives writable by the mirror without a chown of its own.
+# the runner's state volume arrives writable by the mirror without a chown of its own. The same holds
+# for the artifacts cache (qits-3004): the runner mounts qits-system-runner-mirror-artifacts-<id8> at
+# /var/lib/qits-mirror-node-artifacts, so that directory exists here, owned by 10001, too — without
+# it the fresh volume would be root's and /ready/artifacts would never answer 200.
 #
-# THE HEALTHCHECK IS THE READINESS: `qits-mirror-node probe` asks the daemon's own /ready (200 once
-# every repository is held and the event stream is connected), so the container is `healthy` exactly
-# when workspaces may clone from it, and the runner reads nothing else. The binary's probe, not curl:
-# the image carries no HTTP client of its own. The start period covers only the process coming up —
-# the initial sync of a whole estate takes longer, and an `unhealthy` mirror is simply one the
-# runner does not route to yet; Docker restarts nothing for it.
+# THE HEALTHCHECK IS LIVENESS, NOT READINESS (qits-3004): `qits-mirror-node probe` asks the daemon's
+# own /live, 200 whenever the server answers. The two parts (git, artifacts) are ready independently,
+# so a health meaning /ready would couple them; the runner probes /ready/git and /ready/artifacts
+# itself before it routes each part. The binary's probe, not curl: the image carries no HTTP client
+# of its own. The start period covers only the process coming up; Docker restarts nothing for an
+# `unhealthy` container.
 FROM alpine:3.22 AS image
 RUN apk add --no-cache git git-daemon \
  && test -x "$(git --exec-path)/git-http-backend" \
  && addgroup -S -g 10001 qits-mirror \
  && adduser -S -D -u 10001 -G qits-mirror -h /home/qits-mirror qits-mirror \
- && mkdir -p /var/lib/qits-mirror-node \
- && chown 10001:10001 /var/lib/qits-mirror-node \
- && chmod 750 /var/lib/qits-mirror-node
+ && mkdir -p /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+ && chown 10001:10001 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts \
+ && chmod 750 /var/lib/qits-mirror-node /var/lib/qits-mirror-node-artifacts
 COPY --from=build /qits-build/mirror-node/target/qits-mirror-node /usr/local/bin/qits-mirror-node
 ENV QITS_MIRROR_NODE_DATA_DIR=/var/lib/qits-mirror-node
 USER 10001:10001

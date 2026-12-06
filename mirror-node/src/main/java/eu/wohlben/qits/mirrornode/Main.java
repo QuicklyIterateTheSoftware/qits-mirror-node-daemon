@@ -67,13 +67,15 @@ public class Main {
       LOG.errorf("%s cannot start: %s. Exiting.", MirrorNodeBinary.NAME, invalid.getMessage());
       return MirrorNodeSettings.MISCONFIGURED;
     }
-    try {
-      Files.createDirectories(settings.dataDir());
-    } catch (IOException e) {
-      LOG.errorf(
-          "%s cannot start: the data directory %s cannot be created (%s). Exiting.",
-          MirrorNodeBinary.NAME, settings.dataDir(), e.getMessage());
-      return MirrorNodeSettings.MISCONFIGURED;
+    if (settings.git()) {
+      try {
+        Files.createDirectories(settings.dataDir());
+      } catch (IOException e) {
+        LOG.errorf(
+            "%s cannot start: the data directory %s cannot be created (%s). Exiting.",
+            MirrorNodeBinary.NAME, settings.dataDir(), e.getMessage());
+        return MirrorNodeSettings.MISCONFIGURED;
+      }
     }
     LOG.infof("%s %s starting: %s", MirrorNodeBinary.NAME, MirrorNodeBinary.VERSION, settings);
 
@@ -95,18 +97,51 @@ public class Main {
     GitRunner git =
         new GitRunner(
             "git", GitRunner.daemonEnvironment(System.getenv()), Duration.ofMinutes(60));
-    MirrorStore store = new MirrorStore(settings.dataDir(), settings.githostUrl(), git, bearer);
-    MirrorNode node =
-        new MirrorNode(
-            new ProjectsDirectory(http, settings.projectsUrl(), bearer)::list,
-            store,
-            settings.syncParallelism(),
-            MirrorNode.FIRST_RETRY,
-            MirrorNode.MAX_RETRY,
-            MirrorNode.LISTING_RETRY);
+    // With git off, none of the git half exists: no store, no listing, no stream.
+    MirrorNode node = null;
+    if (settings.git()) {
+      MirrorStore store = new MirrorStore(settings.dataDir(), settings.githostUrl(), git, bearer);
+      node =
+          new MirrorNode(
+              new ProjectsDirectory(http, settings.projectsUrl(), bearer)::list,
+              store,
+              settings.syncParallelism(),
+              MirrorNode.FIRST_RETRY,
+              MirrorNode.MAX_RETRY,
+              MirrorNode.LISTING_RETRY);
+    }
+    ArtifactsProxy artifacts = null;
+    if (settings.artifacts()) {
+      artifacts =
+          new ArtifactsProxy(
+              vertx,
+              new ArtifactStore(settings.artifactsDir()),
+              settings.registryUrl(),
+              settings.mirrorUrl(),
+              ArtifactsProxy.client(),
+              bearer,
+              ArtifactsProxy.TIMEOUT);
+      try {
+        artifacts.start();
+      } catch (IOException e) {
+        LOG.errorf(
+            "%s cannot start: the artifacts directory %s cannot be created (%s). Exiting.",
+            MirrorNodeBinary.NAME, settings.artifactsDir(), e.getMessage());
+        artifacts.stop();
+        return MirrorNodeSettings.MISCONFIGURED;
+      }
+    }
+    MirrorNode gitNode = node;
     GitHttpServer server =
         new GitHttpServer(
-            vertx, settings.dataDir(), node::servable, node::ready, node::notReadyBecause, git);
+            vertx,
+            settings.dataDir(),
+            gitNode == null ? null : gitNode::servable,
+            gitNode == null
+                ? null
+                : new GitHttpServer.Readiness(gitNode::ready, gitNode::notReadyBecause),
+            artifacts,
+            git);
     try {
       server
           .listen(settings.port(), settings.bindAddress())
@@ -120,26 +155,40 @@ public class Main {
       return 1;
     }
     LOG.infof(
-        "serving git-upload-pack on %s:%d; /ready answers 503 until synced",
-        settings.bindAddress(), settings.port());
+        "serving%s%s on %s:%d; /ready answers 503 until every part that is on is ready",
+        settings.git() ? " git-upload-pack" : "",
+        settings.artifacts() ? " artifacts" : "",
+        settings.bindAddress(),
+        settings.port());
 
-    node.start();
-    EventFollower follower =
-        new EventFollower(
-            http,
-            settings.eventsUrl(),
-            bearer,
-            node,
-            EventFollower.IDLE_LIMIT,
-            EventFollower.FIRST_BACKOFF,
-            EventFollower.MAX_BACKOFF);
-    Thread stream = Thread.ofPlatform().daemon().name("qits-mirror-node-stream").start(follower);
+    EventFollower follower = null;
+    Thread stream = null;
+    if (gitNode != null) {
+      gitNode.start();
+      follower =
+          new EventFollower(
+              http,
+              settings.eventsUrl(),
+              bearer,
+              gitNode,
+              EventFollower.IDLE_LIMIT,
+              EventFollower.FIRST_BACKOFF,
+              EventFollower.MAX_BACKOFF);
+      stream = Thread.ofPlatform().daemon().name("qits-mirror-node-stream").start(follower);
+    }
     if (waitForExit) {
       Quarkus.waitForExit();
     }
-    follower.stop();
-    stream.join(5000);
-    node.stop();
+    if (follower != null) {
+      follower.stop();
+      stream.join(5000);
+    }
+    if (gitNode != null) {
+      gitNode.stop();
+    }
+    if (artifacts != null) {
+      artifacts.stop();
+    }
     server.close();
     return 0;
   }

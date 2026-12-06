@@ -20,10 +20,19 @@ import java.util.function.Function;
  * @param clientSecret its secret; never logged, never handed to a git child
  * @param tokenUrl qits-idp's token endpoint, {@code https://idp.qits.<d>/idp/token}
  * @param audience the audience the token is asked for — {@code qits-platform}, as a runner asks
- * @param githostUrl the git base every repository is cloned from, {@code https://githost.qits.<d>/git}
- * @param eventsUrl qits-events' origin, {@code https://events.qits.<d>}
- * @param projectsUrl qits-projects' origin, {@code https://projects.qits.<d>}
+ * @param git whether the git part runs ({@code QITS_MIRROR_NODE_GIT}, on unless set to {@code
+ *     false}, so a container started before the artifacts part existed is unchanged)
+ * @param artifacts whether the artifacts part runs ({@code QITS_MIRROR_NODE_ARTIFACTS}, off unless
+ *     set to {@code true}; qits-3004)
+ * @param githostUrl the git base every repository is cloned from, {@code
+ *     https://githost.qits.<d>/git}; null when git is off
+ * @param eventsUrl qits-events' origin, {@code https://events.qits.<d>}; null when git is off
+ * @param projectsUrl qits-projects' origin, {@code https://projects.qits.<d>}; null when git is off
  * @param dataDir where the bare mirrors live, {@code <dataDir>/<projectId>/<repoName>.git}
+ * @param registryUrl qits-artifacts' origin, {@code https://registry.qits.<d>}; null when artifacts
+ *     is off
+ * @param mirrorUrl qits-mirror's origin, {@code https://mirror.qits.<d>}; null when artifacts is off
+ * @param artifactsDir where cached package files live, {@code <artifactsDir>/registry|mirror/<path>}
  * @param bindAddress the one address the server listens on. The runner starts the container with
  *     {@code --network host} and passes the lease network's gateway, because that network is {@code
  *     enable_icc=false} (qits-2269) and a container on it could not reach a sibling; listening on
@@ -37,10 +46,15 @@ public record MirrorNodeSettings(
     String clientSecret,
     URI tokenUrl,
     String audience,
+    boolean git,
+    boolean artifacts,
     String githostUrl,
     String eventsUrl,
     String projectsUrl,
     Path dataDir,
+    String registryUrl,
+    String mirrorUrl,
+    Path artifactsDir,
     String bindAddress,
     int port,
     int syncParallelism) {
@@ -57,6 +71,11 @@ public record MirrorNodeSettings(
   public static final String BIND_ADDRESS = PREFIX + "BIND_ADDRESS";
   public static final String PORT = PREFIX + "PORT";
   public static final String SYNC_PARALLELISM = PREFIX + "SYNC_PARALLELISM";
+  public static final String GIT = PREFIX + "GIT";
+  public static final String ARTIFACTS = PREFIX + "ARTIFACTS";
+  public static final String REGISTRY_URL = PREFIX + "REGISTRY_URL";
+  public static final String MIRROR_URL = PREFIX + "MIRROR_URL";
+  public static final String ARTIFACTS_DIR = PREFIX + "ARTIFACTS_DIR";
 
   /** The exit code of a start refused for its environment, the runner toolkit's {@code 2}. */
   public static final int MISCONFIGURED = 2;
@@ -65,6 +84,9 @@ public record MirrorNodeSettings(
   public static final String DEFAULT_AUDIENCE = "qits-platform";
 
   public static final String DEFAULT_DATA_DIR = "/var/lib/qits-mirror-node";
+
+  /** Where the runner mounts {@code qits-system-runner-mirror-artifacts-<id8>}. */
+  public static final String DEFAULT_ARTIFACTS_DIR = "/var/lib/qits-mirror-node-artifacts";
   public static final String DEFAULT_BIND_ADDRESS = "0.0.0.0";
   public static final int DEFAULT_PORT = 8080;
 
@@ -82,30 +104,57 @@ public record MirrorNodeSettings(
   }
 
   public static MirrorNodeSettings parse(Function<String, String> env) throws Invalid {
+    boolean git = flag(env, GIT, true);
+    boolean artifacts = flag(env, ARTIFACTS, false);
+    if (!git && !artifacts) {
+      throw new Invalid(GIT + " and " + ARTIFACTS + " are both false: there is nothing to serve");
+    }
     List<String> missing = new ArrayList<>();
     String clientId = required(env, CLIENT_ID, missing);
     String clientSecret = required(env, CLIENT_SECRET, missing);
     String tokenUrl = required(env, TOKEN_URL, missing);
-    String githostUrl = required(env, GITHOST_URL, missing);
-    String eventsUrl = required(env, EVENTS_URL, missing);
-    String projectsUrl = required(env, PROJECTS_URL, missing);
+    String githostUrl = git ? required(env, GITHOST_URL, missing) : null;
+    String eventsUrl = git ? required(env, EVENTS_URL, missing) : null;
+    String projectsUrl = git ? required(env, PROJECTS_URL, missing) : null;
+    String registryUrl = artifacts ? required(env, REGISTRY_URL, missing) : null;
+    String mirrorUrl = artifacts ? required(env, MIRROR_URL, missing) : null;
     if (!missing.isEmpty()) {
       throw new Invalid("the environment does not set " + String.join(", ", missing));
     }
     String audience = optional(env, AUDIENCE);
     String dataDir = optional(env, DATA_DIR);
+    String artifactsDir = optional(env, ARTIFACTS_DIR);
     return new MirrorNodeSettings(
         clientId,
         clientSecret,
         URI.create(url(TOKEN_URL, tokenUrl)),
         audience == null ? DEFAULT_AUDIENCE : audience,
-        url(GITHOST_URL, githostUrl),
-        url(EVENTS_URL, eventsUrl),
-        url(PROJECTS_URL, projectsUrl),
+        git,
+        artifacts,
+        git ? url(GITHOST_URL, githostUrl) : null,
+        git ? url(EVENTS_URL, eventsUrl) : null,
+        git ? url(PROJECTS_URL, projectsUrl) : null,
         Path.of(dataDir == null ? DEFAULT_DATA_DIR : dataDir),
+        artifacts ? url(REGISTRY_URL, registryUrl) : null,
+        artifacts ? url(MIRROR_URL, mirrorUrl) : null,
+        Path.of(artifactsDir == null ? DEFAULT_ARTIFACTS_DIR : artifactsDir),
         bindAddress(env),
         port(env),
         positive(env, SYNC_PARALLELISM, DEFAULT_SYNC_PARALLELISM));
+  }
+
+  /** {@code true} or {@code false}, any case; unset or empty is {@code fallback}. */
+  private static boolean flag(Function<String, String> env, String name, boolean fallback)
+      throws Invalid {
+    String value = optional(env, name);
+    if (value == null) {
+      return fallback;
+    }
+    return switch (value.toLowerCase(java.util.Locale.ROOT)) {
+      case "true" -> true;
+      case "false" -> false;
+      default -> throw new Invalid(name + " must be true or false: " + value);
+    };
   }
 
   /** The bind address alone, for {@code probe}; {@link #DEFAULT_BIND_ADDRESS} when unset. */
@@ -153,6 +202,10 @@ public record MirrorNodeSettings(
         + clientId
         + ", tokenUrl="
         + tokenUrl
+        + ", git="
+        + git
+        + ", artifacts="
+        + artifacts
         + ", githostUrl="
         + githostUrl
         + ", eventsUrl="
@@ -161,6 +214,12 @@ public record MirrorNodeSettings(
         + projectsUrl
         + ", dataDir="
         + dataDir
+        + ", registryUrl="
+        + registryUrl
+        + ", mirrorUrl="
+        + mirrorUrl
+        + ", artifactsDir="
+        + artifactsDir
         + ", bindAddress="
         + bindAddress
         + ", port="

@@ -10,11 +10,16 @@ import java.util.function.Function;
 
 /**
  * {@code qits-mirror-node probe}: the image's {@code HEALTHCHECK}. Asks this container's own server
- * for {@code /ready} on {@code $QITS_MIRROR_NODE_BIND_ADDRESS:$QITS_MIRROR_NODE_PORT} (the loopback
+ * for {@code /live} on {@code $QITS_MIRROR_NODE_BIND_ADDRESS:$QITS_MIRROR_NODE_PORT} (the loopback
  * when the bind address is {@code 0.0.0.0}; the container shares the host's network, so the bind
  * address is where the server is) and exits {@code 0} on a 200, {@code
- * 1} on anything else — Docker's healthy and unhealthy, which is what the system runner reads the
- * mirror's readiness from. The binary's own probe rather than {@code curl}, so the image needs no
+ * 1} on anything else — Docker's healthy and unhealthy.
+ *
+ * <p><b>Liveness, not readiness</b> (qits-3004): with two parts that are ready independently, a
+ * health that meant {@code /ready} would couple them — a git mirror still cloning the estate would
+ * mark the container unhealthy while its artifacts cache could serve. So the health says only that
+ * the server answers, and the system runner probes {@code /ready/git} and {@code /ready/artifacts}
+ * itself before it routes each part. The binary's own probe rather than {@code curl}, so the image needs no
  * HTTP client beside the daemon.
  *
  * <p>Answered before Quarkus starts ({@link Main#main}): a probe every few seconds must not boot an
@@ -22,8 +27,8 @@ import java.util.function.Function;
  */
 final class Probe {
 
-  static final int READY = 0;
-  static final int NOT_READY = 1;
+  static final int LIVE = 0;
+  static final int NOT_LIVE = 1;
 
   private Probe() {}
 
@@ -35,10 +40,10 @@ final class Probe {
       host = MirrorNodeSettings.probeHost(MirrorNodeSettings.bindAddress(env));
     } catch (MirrorNodeSettings.Invalid invalid) {
       out.println(invalid.getMessage());
-      return NOT_READY;
+      return NOT_LIVE;
     }
     try {
-      URI ready = URI.create("http://" + host + ":" + port + "/ready");
+      URI ready = URI.create("http://" + host + ":" + port + "/live");
       HttpURLConnection connection =
           (HttpURLConnection) ready.toURL().openConnection(Proxy.NO_PROXY);
       connection.setConnectTimeout(3000);
@@ -52,10 +57,10 @@ final class Probe {
         }
       }
       out.println(status + " " + text);
-      return status == 200 ? READY : NOT_READY;
+      return status == 200 ? LIVE : NOT_LIVE;
     } catch (IOException e) {
       out.println("no answer from " + host + ":" + port + ": " + e.getMessage());
-      return NOT_READY;
+      return NOT_LIVE;
     }
   }
 }
