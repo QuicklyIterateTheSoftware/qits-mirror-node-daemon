@@ -69,6 +69,18 @@ class ArtifactPathsTest {
     assertEquals(CACHE, ArtifactPaths.classify(mod + "/@v/v1.4.0.zip", false));
     assertEquals(FORWARD, ArtifactPaths.classify(mod + "/@v/list", false));
     assertEquals(FORWARD, ArtifactPaths.classify(mod + "/@latest", false));
+    // qits-3308: canonical versions only, as the go command escapes them.
+    String qits = "/artifacts/go/go/qits.wohlben.eu/qits-integrations-golib/@v/";
+    assertEquals(CACHE, ArtifactPaths.classify(qits + "v0.20261204.81632.zip", false));
+    assertEquals(CACHE, ArtifactPaths.classify(mod + "/@v/v0.0.0-20231010123456-abcdef012345.mod", false));
+    assertEquals(CACHE, ArtifactPaths.classify(mod + "/@v/v2.0.0+incompatible.info", false));
+    assertEquals(CACHE, ArtifactPaths.classify(mod + "/@v/v1.0.0-!r!c.1.zip", false));
+    // A query moves: a branch, a moving tag, a commit prefix, a non-canonical version.
+    for (String query :
+        java.util.List.of("master", "main", "abcdef0", "v1.4", "v1", "v01.2.3", "V1.2.3", "latest")) {
+      assertEquals(FORWARD, ArtifactPaths.classify(mod + "/@v/" + query + ".info", false), query);
+    }
+    assertEquals(FORWARD, ArtifactPaths.classify(mod + "/@v/v1.4.0.txt", false));
     assertEquals(
         FORWARD, ArtifactPaths.classify("/mirror/go/golang/sumdb/sum.golang.org/supported", false));
     assertEquals(

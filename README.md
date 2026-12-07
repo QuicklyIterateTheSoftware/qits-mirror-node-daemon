@@ -130,11 +130,20 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   read: never forwarded, never logged.
 - **Only immutable files are cached**, and only from an upstream `200` to a GET
   (`ArtifactPaths`): Maven release and timestamped-snapshot files with their
-  `.sha1`/`.md5`/`.sha256`/`.sha512`/`.asc`, npm tarballs (`…/-/<file>.tgz`), Go `@v/<version>.info|.mod|.zip`.
+  `.sha1`/`.md5`/`.sha256`/`.sha512`/`.asc`, npm tarballs (`…/-/<file>.tgz`), Go `@v/<version>.info|.mod|.zip` for a canonical
+  version only (`vX.Y.Z`, pre-release and `+incompatible` allowed, as go escapes it; qits-3308).
   Everything else is forwarded every time: `maven-metadata.xml` and its checksums, files named
-  `-SNAPSHOT`, npm packuments, Go `@v/list`, `@latest` and `sumdb/…`, any path with a query or a `%`,
+  `-SNAPSHOT`, npm packuments, Go `@v/list`, `@latest`, `@v/<query>.info` (a branch, a commit or
+  any other non-canonical version, whose answer moves) and `sumdb/…`, any path with a query or a `%`,
   anything unrecognised, and every non-200 answer. HEAD is answered from the cache on a hit and
   forwarded otherwise.
+- **Go** (qits-3308): a routed CI lease's `GOPROXY` is
+  `http://<gw>:47380/artifacts/registry/artifacts/go/go,http://<gw>:47380/artifacts/mirror/mirror/go/golang,off`.
+  go takes a plain `http` proxy without `GOINSECURE` and sends no credential over http, so a lease
+  sends none here. go asks the hosted path first for every file and falls through only on 404 or
+  410; a 404 is never cached, so a third-party module still costs one forwarded 404 from
+  qits-artifacts per file, while its files come from the node. A 502 (upstream down on a miss)
+  stops go, as it stops Maven and npm.
 - **Store**: `<ARTIFACTS_DIR>/registry/<path>` and `<ARTIFACTS_DIR>/mirror/<path>`, each file's
   `Content-Type` in `<ARTIFACTS_DIR>/.content-types/<part>/<path>`. A miss is downloaded once (every
   request for the same path meanwhile waits for that download) to a hidden temporary file in the same

@@ -288,6 +288,154 @@ class ArtifactsProxyTest {
     assertEquals(0, registry.total.get());
   }
 
+  // --- Go (qits-3308) -----------------------------------------------------------------------------
+
+  static final String GO_HOSTED = "/artifacts/go/go";
+  static final String GO_CACHE = "/mirror/go/golang";
+  static final String QITS_MODULE = "qits.example.org/demo";
+  static final String QITS_VERSION = "v0.20261204.81632";
+  static final String LIB_MODULE = "example.com/lib";
+  static final String LIB_VERSION = "v1.0.0";
+
+  /** The node's GOPROXY as the runner routes a lease: hosted, then the proxy cache, then off. */
+  private String nodeGoproxy() {
+    String node = "http://127.0.0.1:" + port + "/artifacts/";
+    return node + "registry" + GO_HOSTED + "," + node + "mirror" + GO_CACHE + ",off";
+  }
+
+  /** {@code module}'s three version files at {@code version}, under {@code root} of {@code stub}. */
+  private static void goModule(Stub stub, String root, String module, String version)
+      throws IOException {
+    String base = root + "/" + module + "/@v/" + version;
+    String mod = "module " + module + "\n\ngo 1.24\n";
+    stub.answer(
+        base + ".info",
+        200,
+        "application/json",
+        ("{\"Version\":\"" + version + "\",\"Time\":\"2026-12-04T08:16:32Z\"}")
+            .getBytes(StandardCharsets.UTF_8));
+    stub.answer(base + ".mod", 200, "text/plain", mod.getBytes(StandardCharsets.UTF_8));
+    java.io.ByteArrayOutputStream zip = new java.io.ByteArrayOutputStream();
+    try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(zip)) {
+      String prefix = module + "@" + version + "/";
+      out.putNextEntry(new java.util.zip.ZipEntry(prefix + "go.mod"));
+      out.write(mod.getBytes(StandardCharsets.UTF_8));
+      out.closeEntry();
+      out.putNextEntry(new java.util.zip.ZipEntry(prefix + "lib.go"));
+      out.write("package lib\n".getBytes(StandardCharsets.UTF_8));
+      out.closeEntry();
+    }
+    stub.answer(base + ".zip", 200, "application/zip", zip.toByteArray());
+  }
+
+  @Test
+  void goVersionFilesAreCachedWhileListLatestAndTheChecksumDatabaseAreForwarded()
+      throws Exception {
+    goModule(mirror, GO_CACHE, LIB_MODULE, LIB_VERSION);
+    String lib = GO_CACHE + "/" + LIB_MODULE + "/@v/";
+    mirror.answer(lib + "list", 200, "text/plain", "v1.0.0\n".getBytes(StandardCharsets.UTF_8));
+    mirror.answer(
+        GO_CACHE + "/" + LIB_MODULE + "/@latest",
+        200,
+        "application/json",
+        "{\"Version\":\"v1.0.0\"}".getBytes(StandardCharsets.UTF_8));
+    String supported = GO_CACHE + "/sumdb/sum.golang.org/supported";
+    mirror.answer(supported, 200, "text/plain", new byte[0]);
+    String branch = lib + "main.info";
+    mirror.answer(branch, 200, "application/json", "{}".getBytes(StandardCharsets.UTF_8));
+
+    for (int i = 0; i < 2; i++) {
+      for (String file : List.of("info", "mod", "zip")) {
+        HttpResponse<byte[]> answer =
+            get("/artifacts/mirror" + lib + LIB_VERSION + "." + file, Map.of("Authorization", "Bearer lease"));
+        assertEquals(200, answer.statusCode(), file);
+      }
+      assertEquals(200, get("/artifacts/mirror" + lib + "list", Map.of()).statusCode());
+      assertEquals(200, get("/artifacts/mirror" + GO_CACHE + "/" + LIB_MODULE + "/@latest", Map.of()).statusCode());
+      assertEquals(200, get("/artifacts/mirror" + supported, Map.of()).statusCode());
+      assertEquals(200, get("/artifacts/mirror" + branch, Map.of()).statusCode());
+    }
+    for (String file : List.of("info", "mod", "zip")) {
+      assertEquals(1, mirror.hits(lib + LIB_VERSION + "." + file), file + " is cached");
+      assertEquals(List.of("Bearer " + TOKEN), mirror.authorizations(lib + LIB_VERSION + "." + file));
+    }
+    assertEquals(2, mirror.hits(lib + "list"));
+    assertEquals(2, mirror.hits(GO_CACHE + "/" + LIB_MODULE + "/@latest"));
+    assertEquals(2, mirror.hits(supported));
+    assertEquals(2, mirror.hits(branch), "a query's .info moves, so it is forwarded");
+  }
+
+  /**
+   * The go command itself, through the node mirror as a routed lease names it: plain http, no
+   * GOINSECURE. The platform's module comes from the hosted path, a third-party one falls through
+   * the hosted path's 404 to the proxy cache, and a second download into an empty module cache
+   * fetches no module file upstream: qits-mirror is gone, and qits-artifacts is asked only for the
+   * third-party files it answers 404 to. go asks the hosted path first for every file and falls
+   * through only on 404 or 410, and the node never caches a 404, so those lookups still reach it.
+   * Skipped on a host without go.
+   */
+  @Test
+  void theGoCommandReadsThroughTheNodeMirrorAndASecondBuildNeedsNoUpstream() throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeTrue(goPresent(), "no go command on this host");
+    goModule(registry, GO_HOSTED, QITS_MODULE, QITS_VERSION);
+    goModule(mirror, GO_CACHE, LIB_MODULE, LIB_VERSION);
+
+    goDownload(temp.resolve("gopath-1"));
+    assertEquals(1, registry.hits(GO_HOSTED + "/" + QITS_MODULE + "/@v/" + QITS_VERSION + ".zip"));
+    assertEquals(1, mirror.hits(GO_CACHE + "/" + LIB_MODULE + "/@v/" + LIB_VERSION + ".zip"));
+    assertEquals(0, mirror.hits(GO_CACHE + "/" + QITS_MODULE + "/@v/" + QITS_VERSION + ".zip"));
+
+    String qitsFiles = GO_HOSTED + "/" + QITS_MODULE + "/@v/" + QITS_VERSION;
+    String libLookups = GO_HOSTED + "/" + LIB_MODULE + "/@v/" + LIB_VERSION;
+    int libLookupsBefore = registry.hits(libLookups + ".info") + registry.hits(libLookups + ".zip");
+    mirror.close();
+    goDownload(temp.resolve("gopath-2"));
+    for (String file : List.of(".info", ".mod", ".zip")) {
+      assertEquals(1, registry.hits(qitsFiles + file), "the platform's module comes from the node");
+    }
+    assertTrue(
+        registry.hits(libLookups + ".info") + registry.hits(libLookups + ".zip") > libLookupsBefore,
+        "the hosted path's 404 for a third-party module is asked again");
+  }
+
+  private void goDownload(Path gopath) throws Exception {
+    java.nio.file.Files.createDirectories(gopath);
+    ProcessBuilder builder =
+        new ProcessBuilder(
+                "go", "mod", "download", "-json",
+                QITS_MODULE + "@" + QITS_VERSION, LIB_MODULE + "@" + LIB_VERSION)
+            .directory(gopath.toFile())
+            .redirectErrorStream(true);
+    Map<String, String> env = builder.environment();
+    env.keySet().removeIf(key -> key.startsWith("GO"));
+    env.put("GOPATH", gopath.toString());
+    env.put("GOCACHE", gopath.resolve("cache").toString());
+    env.put("GOFLAGS", "-modcacherw");
+    env.put("GOPROXY", nodeGoproxy());
+    env.put("GOSUMDB", "off");
+    env.put("GOTOOLCHAIN", "local");
+    env.put("GOENV", "off");
+    env.put("HOME", gopath.toString());
+    // Telemetry off before go starts, so no child process still writes while the test cleans up.
+    Path config = gopath.resolve("config");
+    java.nio.file.Files.createDirectories(config.resolve("go/telemetry"));
+    java.nio.file.Files.writeString(config.resolve("go/telemetry/mode"), "off");
+    env.put("XDG_CONFIG_HOME", config.toString());
+    Process process = builder.start();
+    String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertTrue(process.waitFor(120, TimeUnit.SECONDS), output);
+    assertEquals(0, process.exitValue(), output);
+    assertFalse(output.contains("\"Error\""), output);
+  }
+
+  private static boolean goPresent() {
+    try {
+      return new ProcessBuilder("go", "version").start().waitFor() == 0;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
   // --- helpers ------------------------------------------------------------------------------------
 
   private static int listen(GitHttpServer server) throws Exception {

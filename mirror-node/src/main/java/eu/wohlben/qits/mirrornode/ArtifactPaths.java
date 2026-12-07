@@ -43,6 +43,18 @@ final class ArtifactPaths {
   private static final Pattern NPM_SCOPED =
       Pattern.compile("@[A-Za-z0-9][A-Za-z0-9._~-]*%2[Ff][A-Za-z0-9][A-Za-z0-9._~-]*");
 
+  /**
+   * A canonical Go module version as the go command escapes it in a proxy path (qits-3308): {@code
+   * vMAJOR.MINOR.PATCH}, an optional pre-release (pseudo-versions included), an optional {@code
+   * +incompatible}; an upper-case letter is spelled {@code !} and its lower-case form. Only such a
+   * version names a file that never changes. go asks {@code @v/<query>.info} for a query too — a
+   * branch, a tag that may move, a commit prefix — and the answer to that moves.
+   */
+  private static final Pattern GO_VERSION =
+      Pattern.compile(
+          "v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"
+              + "(-[0-9a-z!-]+(\\.[0-9a-z!-]+)*)?(\\+incompatible)?");
+
   private ArtifactPaths() {}
 
   /**
@@ -100,7 +112,11 @@ final class ArtifactPaths {
       if ("list".equals(file)) {
         return Kind.FORWARD;
       }
-      return file.endsWith(".info") || file.endsWith(".mod") || file.endsWith(".zip")
+      int dot = file.lastIndexOf('.');
+      String extension = dot < 0 ? "" : file.substring(dot);
+      boolean versionFile =
+          ".info".equals(extension) || ".mod".equals(extension) || ".zip".equals(extension);
+      return versionFile && GO_VERSION.matcher(file.substring(0, dot)).matches()
           ? Kind.CACHE
           : Kind.FORWARD;
     }
