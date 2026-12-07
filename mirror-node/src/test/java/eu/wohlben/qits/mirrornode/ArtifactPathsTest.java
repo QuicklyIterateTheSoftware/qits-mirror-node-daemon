@@ -149,4 +149,80 @@ class ArtifactPathsTest {
                 "http://10.0.0.1:47380/artifacts/mirror/npm/"),
         rewritten);
   }
+
+  // --- qits-3357: hosted Go lookups outside the platform's module prefix ----------------------------
+
+  private static final String P = "qits.example.org";
+  private static final String H = "/artifacts/go/go/";
+  private static final List<String> FORMS =
+      List.of(
+          "/@v/list",
+          "/@latest",
+          "/@v/v1.2.3.info",
+          "/@v/v1.2.3.mod",
+          "/@v/v1.2.3.zip",
+          "/@v/v0.0.0-20261204081632-abcdef123456.zip",
+          "/@v/main.info");
+
+  @Test
+  void everyModuleFormOfAThirdPartyModuleOnTheHostedPathIsForeign() {
+    for (String form : FORMS) {
+      assertEquals("example.com/lib", ArtifactPaths.foreignGoModule(H + "example.com/lib" + form, P), form);
+      assertEquals(
+          "github.com/BurntSushi/toml",
+          ArtifactPaths.foreignGoModule(H + "github.com/!burnt!sushi/toml" + form, P),
+          "escaped: " + form);
+      assertEquals(
+          "golang.org/x/text", ArtifactPaths.foreignGoModule("/artifacts/go/other/golang.org/x/text" + form, P),
+          "any hosted repository: " + form);
+    }
+  }
+
+  @Test
+  void aModuleUnderThePlatformPrefixIsNotForeign() {
+    for (String form : FORMS) {
+      assertNull(ArtifactPaths.foreignGoModule(H + P + "/qits-integrations-golib" + form, P), form);
+      assertNull(ArtifactPaths.foreignGoModule(H + P + "/!demo/v2" + form, P), "escaped: " + form);
+      assertNull(ArtifactPaths.foreignGoModule(H + P + form, P), "the prefix itself: " + form);
+      assertNull(ArtifactPaths.foreignGoModule(H + P + "/x" + form, P + "/"), "a trailing slash: " + form);
+    }
+  }
+
+  @Test
+  void thePrefixMatchesWholeElementsOnly() {
+    assertEquals(P + "x/demo", ArtifactPaths.foreignGoModule(H + P + "x/demo/@v/list", P));
+    assertEquals(P + ".evil.com/demo", ArtifactPaths.foreignGoModule(H + P + ".evil.com/demo/@latest", P));
+    assertEquals("Qits.example.org/demo", ArtifactPaths.foreignGoModule(H + "!qits.example.org/demo/@latest", P));
+    assertEquals("example.org/qits.example.org", ArtifactPaths.foreignGoModule(H + "example.org/" + P + "/@latest", P));
+  }
+
+  @Test
+  void whatIsNotAHostedModuleLookupIsLeftAlone() {
+    for (String path :
+        List.of(
+            "/mirror/go/golang/example.com/lib/@v/list",
+            "/artifacts/maven/maven/example/lib/1.0/lib-1.0.jar",
+            "/artifacts/npm/npm/lodash",
+            H + "sumdb/sum.golang.org/supported",
+            H + "sumdb/sum.golang.org/lookup/example.com/lib@v1.0.0",
+            H + "example.com/lib",
+            H + "example.com/lib/@v",
+            H + "example.com/lib/@v/",
+            H + "example.com/lib/@v/list/extra",
+            H + "@latest",
+            H + "@v/list",
+            H + "example.com/Lib/@v/list",
+            H + "example.com/lib!/@v/list",
+            H + "example.com/li!Ab/@v/list",
+            H + "example.com/%6cib/@v/list")) {
+      assertNull(ArtifactPaths.foreignGoModule(path, P), path);
+    }
+  }
+
+  @Test
+  void withoutAPrefixNothingIsForeign() {
+    for (String form : FORMS) {
+      assertNull(ArtifactPaths.foreignGoModule(H + "example.com/lib" + form, null), form);
+    }
+  }
 }

@@ -76,6 +76,7 @@ class ArtifactsProxyTest {
             new ArtifactStore(temp.resolve("artifacts")),
             registry.origin(),
             mirror.origin(),
+            GO_PREFIX,
             HttpClient.newBuilder()
                 .proxy(HttpClient.Builder.NO_PROXY)
                 .connectTimeout(Duration.ofSeconds(5))
@@ -360,7 +361,9 @@ class ArtifactsProxyTest {
 
   static final String GO_HOSTED = "/artifacts/go/go";
   static final String GO_CACHE = "/mirror/go/golang";
-  static final String QITS_MODULE = "qits.example.org/demo";
+  /** The platform's Go module prefix in this suite, {@code qits.<d>} for {@code example.org}. */
+  static final String GO_PREFIX = "qits.example.org";
+  static final String QITS_MODULE = GO_PREFIX + "/demo";
   static final String QITS_VERSION = "v0.20261204.81632";
   static final String LIB_MODULE = "example.com/lib";
   static final String LIB_VERSION = "v1.0.0";
@@ -435,12 +438,10 @@ class ArtifactsProxyTest {
 
   /**
    * The go command itself, through the node mirror as a routed lease names it: plain http, no
-   * GOINSECURE. The platform's module comes from the hosted path, a third-party one falls through
-   * the hosted path's 404 to the proxy cache, and a second download into an empty module cache
-   * fetches no module file upstream: qits-mirror is gone, and qits-artifacts is asked only for the
-   * third-party files it answers 404 to. go asks the hosted path first for every file and falls
-   * through only on 404 or 410, and the node never caches a 404, so those lookups still reach it.
-   * Skipped on a host without go.
+   * GOINSECURE. The platform's module is forwarded to the hosted path and cached; a third-party one
+   * is answered 404 on the hosted path by the node itself (qits-3357), so go falls through to the
+   * proxy cache and qits-artifacts is never asked about it. A second download into an empty module
+   * cache sends no request upstream at all. Skipped on a host without go.
    */
   @Test
   void theGoCommandReadsThroughTheNodeMirrorAndASecondBuildNeedsNoUpstream() throws Exception {
@@ -449,21 +450,57 @@ class ArtifactsProxyTest {
     goModule(mirror, GO_CACHE, LIB_MODULE, LIB_VERSION);
 
     goDownload(temp.resolve("gopath-1"));
-    assertEquals(1, registry.hits(GO_HOSTED + "/" + QITS_MODULE + "/@v/" + QITS_VERSION + ".zip"));
+    String qitsFiles = GO_HOSTED + "/" + QITS_MODULE + "/@v/" + QITS_VERSION;
+    for (String file : List.of(".info", ".mod", ".zip")) {
+      assertEquals(1, registry.hits(qitsFiles + file), "the platform's module is forwarded: " + file);
+    }
     assertEquals(1, mirror.hits(GO_CACHE + "/" + LIB_MODULE + "/@v/" + LIB_VERSION + ".zip"));
     assertEquals(0, mirror.hits(GO_CACHE + "/" + QITS_MODULE + "/@v/" + QITS_VERSION + ".zip"));
+    assertEquals(
+        0,
+        registry.hitsUnder(GO_HOSTED + "/" + LIB_MODULE + "/"),
+        "the platform is never asked about a third-party module");
 
-    String qitsFiles = GO_HOSTED + "/" + QITS_MODULE + "/@v/" + QITS_VERSION;
-    String libLookups = GO_HOSTED + "/" + LIB_MODULE + "/@v/" + LIB_VERSION;
-    int libLookupsBefore = registry.hits(libLookups + ".info") + registry.hits(libLookups + ".zip");
-    mirror.close();
+    int registryBefore = registry.total.get();
+    int mirrorBefore = mirror.total.get();
     goDownload(temp.resolve("gopath-2"));
-    for (String file : List.of(".info", ".mod", ".zip")) {
-      assertEquals(1, registry.hits(qitsFiles + file), "the platform's module comes from the node");
+    assertEquals(registryBefore, registry.total.get(), "a warm download asks qits-artifacts nothing");
+    assertEquals(mirrorBefore, mirror.total.get(), "a warm download asks qits-mirror nothing");
+  }
+
+  /**
+   * Every module form on the hosted path for a module outside the platform's prefix is a 404 from
+   * the node, to GET and HEAD, without a request upstream (qits-3357). The same forms for a module
+   * under the prefix, an escaped one included, are still forwarded; and so is everything else on
+   * the registry part and every Go path on the proxy part.
+   */
+  @Test
+  void hostedGoLookupsOutsideThePlatformPrefixAreAnswered404ByTheNode() throws Exception {
+    String foreign = "/artifacts/registry" + GO_HOSTED + "/github.com/!burnt!sushi/toml";
+    for (String form : List.of("/@v/list", "/@latest", "/@v/v1.4.0.info", "/@v/v1.4.0.mod", "/@v/v1.4.0.zip", "/@v/master.info")) {
+      HttpResponse<byte[]> answer = get(foreign + form, Map.of());
+      assertEquals(404, answer.statusCode(), form);
+      assertEquals("text/plain; charset=utf-8", answer.headers().firstValue("Content-Type").orElse(""));
+      assertTrue(
+          new String(answer.body(), StandardCharsets.UTF_8).contains("github.com/BurntSushi/toml"),
+          "the body names the unescaped module");
+      assertEquals(404, statusOf("HEAD", foreign + form), "HEAD " + form);
     }
-    assertTrue(
-        registry.hits(libLookups + ".info") + registry.hits(libLookups + ".zip") > libLookupsBefore,
-        "the hosted path's 404 for a third-party module is asked again");
+    assertEquals(0, registry.total.get(), "nothing reached qits-artifacts");
+
+    String platform = GO_HOSTED + "/" + GO_PREFIX + "/!demo";
+    for (String form : List.of("/@v/list", "/@latest", "/@v/v1.0.0.info", "/@v/v1.0.0.mod", "/@v/v1.0.0.zip")) {
+      get("/artifacts/registry" + platform + form, Map.of());
+      assertEquals(1, registry.hits(platform + form), "forwarded: " + form);
+    }
+    String sumdb = GO_HOSTED + "/sumdb/sum.golang.org/supported";
+    get("/artifacts/registry" + sumdb, Map.of());
+    assertEquals(1, registry.hits(sumdb), "the checksum database is forwarded");
+    get("/artifacts/registry" + JAR, Map.of());
+    assertEquals(1, registry.hits(JAR), "the rest of the registry part is unchanged");
+    String proxied = GO_CACHE + "/github.com/!burnt!sushi/toml/@v/list";
+    get("/artifacts/mirror" + proxied, Map.of());
+    assertEquals(1, mirror.hits(proxied), "the proxy path is unchanged");
   }
 
   private void goDownload(Path gopath) throws Exception {
@@ -533,6 +570,16 @@ class ArtifactsProxyTest {
         HttpResponse.BodyHandlers.ofByteArray());
   }
 
+  private int statusOf(String method, String path) throws Exception {
+    return http.send(
+            HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(20))
+                .method(method, HttpRequest.BodyPublishers.noBody())
+                .build(),
+            HttpResponse.BodyHandlers.discarding())
+        .statusCode();
+  }
+
   private int statusOn(int onPort, String path) throws Exception {
     return http.send(
             HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + onPort + path))
@@ -597,6 +644,14 @@ class ArtifactsProxyTest {
 
     void answer(String path, int status, String type, byte[] body) {
       answers.put(path, new Answer(status, type, body));
+    }
+
+    /** Every request whose path starts with {@code prefix}. */
+    int hitsUnder(String prefix) {
+      return hits.entrySet().stream()
+          .filter(e -> e.getKey().startsWith(prefix))
+          .mapToInt(e -> e.getValue().get())
+          .sum();
     }
 
     int hits(String path) {

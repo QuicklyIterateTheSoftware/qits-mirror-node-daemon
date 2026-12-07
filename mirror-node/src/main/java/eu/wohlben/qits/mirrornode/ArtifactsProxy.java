@@ -55,6 +55,11 @@ import org.jboss.logging.Logger;
  * way. Everything else is forwarded, streamed, every time; a forwarded JSON 200 has its npm tarball
  * urls pointed back at this mirror ({@link PackumentRewriter}).
  *
+ * <p><b>Go lookups the platform cannot answer</b> (qits-3357): go asks the hosted path first for
+ * every module file and falls through on a 404. A lookup on the registry part for a module outside
+ * the platform's prefix is answered 404 here, without a round trip ({@link
+ * ArtifactPaths#foreignGoModule}); with no prefix configured it is forwarded.
+ *
  * <p><b>Upstream down</b>: a hit is served regardless; a miss or a forwarded path answers 502, so the
  * client's own retry applies. Connect, first-byte and idle read are each bounded by {@code timeout}
  * (30 s): the 30-minute stall qits-3025 measured must not happen here.
@@ -88,6 +93,7 @@ final class ArtifactsProxy {
   private final Vertx vertx;
   private final ArtifactStore store;
   private final Map<String, String> upstreams;
+  private final String goModulePrefix;
   private final HttpClient http;
   private final TokenSource bearer;
   private final Duration timeout;
@@ -107,12 +113,16 @@ final class ArtifactsProxy {
   /**
    * @param registryUrl qits-artifacts' origin, no trailing slash
    * @param mirrorUrl qits-mirror's origin, no trailing slash
+   * @param goModulePrefix the platform's Go module prefix, {@code qits.<d>}: a hosted Go lookup for
+   *     a module outside it is answered 404 here ({@link ArtifactPaths#foreignGoModule}); null
+   *     forwards every lookup, as before qits-3357
    */
   ArtifactsProxy(
       Vertx vertx,
       ArtifactStore store,
       String registryUrl,
       String mirrorUrl,
+      String goModulePrefix,
       HttpClient http,
       TokenSource bearer,
       Duration timeout) {
@@ -122,6 +132,7 @@ final class ArtifactsProxy {
     byPart.put("registry", registryUrl);
     byPart.put("mirror", mirrorUrl);
     this.upstreams = Map.copyOf(byPart);
+    this.goModulePrefix = goModulePrefix;
     this.http = http;
     this.bearer = bearer;
     this.timeout = timeout;
@@ -209,6 +220,21 @@ final class ArtifactsProxy {
     if (refusal != null) {
       plain(request, 400, refusal + "\n");
       return;
+    }
+    if ("registry".equals(part)) {
+      String foreign = ArtifactPaths.foreignGoModule(path, goModulePrefix);
+      if (foreign != null) {
+        // What qits-artifacts answers too: go falls through to its next GOPROXY entry on a 404.
+        plain(
+            request,
+            404,
+            "not found: "
+                + foreign
+                + " is not under the platform's module prefix "
+                + goModulePrefix
+                + "\n");
+        return;
+      }
     }
     URI upstream;
     try {

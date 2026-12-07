@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -232,5 +233,36 @@ class MirrorNodeSettingsTest {
     colliding.put("QITS_MIRROR_NODE_GIT", "true");
     colliding.put("QITS_MIRROR_NODE_IMAGES_PORT", "47380");
     assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(colliding::get));
+  }
+
+  private static Map<String, String> artifactsEnvironment() {
+    Map<String, String> env = runnerEnvironment();
+    env.put("QITS_MIRROR_NODE_ARTIFACTS", "true");
+    env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org");
+    env.put("QITS_MIRROR_NODE_MIRROR_URL", "https://mirror.qits.example.org");
+    return env;
+  }
+
+  @Test
+  void theGoModulePrefixIsReadAsGivenAndNeverDerived() throws Exception {
+    assertEquals(null, MirrorNodeSettings.parse(artifactsEnvironment()::get).goModulePrefix(),
+        "unset: not derived from the registry's host name");
+    Map<String, String> env = artifactsEnvironment();
+    env.put("QITS_MIRROR_NODE_GO_MODULE_PREFIX", "qits.example.org/");
+    MirrorNodeSettings settings = MirrorNodeSettings.parse(env::get);
+    assertEquals("qits.example.org", settings.goModulePrefix());
+    assertTrue(settings.toString().contains("goModulePrefix=qits.example.org"));
+    env.put("QITS_MIRROR_NODE_ARTIFACTS", "false");
+    assertEquals(null, MirrorNodeSettings.parse(env::get).goModulePrefix(), "artifacts off");
+  }
+
+  @Test
+  void aGoModulePrefixThatIsNoModulePathRefusesTheStart() {
+    for (String bad : List.of("localhost", "Qits.Example.org", "https://qits.example.org", "qits.example.org//x", "qits example.org")) {
+      Map<String, String> env = artifactsEnvironment();
+      env.put("QITS_MIRROR_NODE_GO_MODULE_PREFIX", bad);
+      var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get), bad);
+      assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_GO_MODULE_PREFIX"), refused.getMessage());
+    }
   }
 }

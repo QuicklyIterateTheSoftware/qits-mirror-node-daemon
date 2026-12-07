@@ -55,7 +55,83 @@ final class ArtifactPaths {
           "v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"
               + "(-[0-9a-z!-]+(\\.[0-9a-z!-]+)*)?(\\+incompatible)?");
 
+  /** qits-artifacts' Go repositories on the registry part: {@code /artifacts/go/<repository>/…}. */
+  static final String HOSTED_GO = "/artifacts/go/";
+
   private ArtifactPaths() {}
+
+  /**
+   * The module a hosted Go lookup names, unescaped, when {@code path} (on the registry part) is one
+   * that qits-artifacts can answer only for a module under the platform's prefix (qits-3357), and
+   * that prefix is not the module's: then the answer is a 404 and the node gives it itself, without
+   * asking the platform. Null in every other case, and the path is handled as before.
+   *
+   * <p>The lookups are the module forms of the GOPROXY protocol under {@code
+   * /artifacts/go/<repository>/<module>/}: {@code @v/list}, {@code @latest} and {@code @v/<file>}
+   * ({@code .info}, {@code .mod}, {@code .zip}, for a version or a query alike). Every Go repository
+   * of qits-artifacts is hosted (it runs no Go proxy profile), and a hosted repository takes only
+   * modules under {@code qits.artifacts.go.internal-module-prefix}; so outside the prefix each of
+   * these is a 404 there too, which go falls through to the next GOPROXY entry on.
+   *
+   * <p>The module is compared as qits-artifacts compares it: unescaped ({@code !x} is {@code X}),
+   * equal to the prefix or under it at a {@code /}. A path with a {@code %}, an escaping go never
+   * writes (a capital letter, a {@code !} not before a lower-case letter), the checksum database
+   * ({@code sumdb/…}), or no prefix at all ({@code null}) is not judged here: it is forwarded.
+   */
+  static String foreignGoModule(String path, String prefix) {
+    if (prefix == null || path == null || !path.startsWith(HOSTED_GO) || path.indexOf('%') >= 0) {
+      return null;
+    }
+    // <repository>/<module…>/@latest  or  <repository>/<module…>/@v/<file>
+    List<String> segments = List.of(path.substring(HOSTED_GO.length()).split("/", -1));
+    int n = segments.size();
+    int moduleEnd;
+    if (n >= 3 && "@latest".equals(segments.get(n - 1))) {
+      moduleEnd = n - 1;
+    } else if (n >= 4 && "@v".equals(segments.get(n - 2)) && !segments.get(n - 1).isEmpty()) {
+      moduleEnd = n - 2;
+    } else {
+      return null;
+    }
+    List<String> module = segments.subList(1, moduleEnd);
+    if ("sumdb".equals(module.get(0)) || module.stream().anyMatch(s -> s.isEmpty() || s.startsWith("@"))) {
+      return null;
+    }
+    String unescaped = unescapeGo(String.join("/", module));
+    if (unescaped == null) {
+      return null;
+    }
+    String trimmed = prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
+    boolean under = unescaped.equals(trimmed) || unescaped.startsWith(trimmed + "/");
+    return under ? null : unescaped;
+  }
+
+  /**
+   * Go's module path escaping undone: {@code !x} is {@code X}. Null for what go never writes: a
+   * capital letter, or a {@code !} not followed by a lower-case letter.
+   */
+  static String unescapeGo(String escaped) {
+    StringBuilder out = new StringBuilder(escaped.length());
+    for (int i = 0; i < escaped.length(); i++) {
+      char c = escaped.charAt(i);
+      if (c >= 'A' && c <= 'Z') {
+        return null;
+      }
+      if (c == '!') {
+        if (i + 1 >= escaped.length()) {
+          return null;
+        }
+        char next = escaped.charAt(++i);
+        if (next < 'a' || next > 'z') {
+          return null;
+        }
+        out.append((char) (next - ('a' - 'A')));
+      } else {
+        out.append(c);
+      }
+    }
+    return out.toString();
+  }
 
   /**
    * Null when {@code path} (the part after {@code /artifacts/<part>}, starting with {@code /},

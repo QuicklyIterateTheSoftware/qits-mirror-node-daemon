@@ -35,6 +35,10 @@ import java.util.function.Function;
  * @param registryUrl qits-artifacts' origin, {@code https://registry.qits.<d>}, shared by the
  *     artifacts part and the images part ({@code /v2/r/}); null when both are off
  * @param mirrorUrl qits-mirror's origin, {@code https://mirror.qits.<d>}; null when artifacts is off
+ * @param goModulePrefix the platform's Go module prefix, {@code qits.<d>}, as qits-artifacts' {@code
+ *     qits.artifacts.go.internal-module-prefix} names it (qits-3357): a hosted Go lookup for any
+ *     other module is answered 404 by the node. Optional and never derived from a host name: null
+ *     when unset or artifacts is off, and every lookup is then forwarded
  * @param artifactsDir where cached package files live, {@code <artifactsDir>/registry|mirror/<path>}
  * @param imageMirrorUrl qits-mirror's origin for images, {@code https://mirror.qits.<d>}, behind
  *     {@code /v2/m/<slug>/}; null when images is off. Its own variable rather than {@code MIRROR_URL}:
@@ -68,6 +72,7 @@ public record MirrorNodeSettings(
     Path dataDir,
     String registryUrl,
     String mirrorUrl,
+    String goModulePrefix,
     Path artifactsDir,
     String imageMirrorUrl,
     Path imagesDir,
@@ -95,6 +100,7 @@ public record MirrorNodeSettings(
   public static final String REGISTRY_URL = PREFIX + "REGISTRY_URL";
   public static final String MIRROR_URL = PREFIX + "MIRROR_URL";
   public static final String ARTIFACTS_DIR = PREFIX + "ARTIFACTS_DIR";
+  public static final String GO_MODULE_PREFIX = PREFIX + "GO_MODULE_PREFIX";
   public static final String IMAGES = PREFIX + "IMAGES";
   public static final String IMAGE_MIRROR_URL = PREFIX + "IMAGE_MIRROR_URL";
   public static final String IMAGES_DIR = PREFIX + "IMAGES_DIR";
@@ -163,6 +169,7 @@ public record MirrorNodeSettings(
     String audience = optional(env, AUDIENCE);
     String dataDir = optional(env, DATA_DIR);
     String artifactsDir = optional(env, ARTIFACTS_DIR);
+    String goModulePrefix = artifacts ? goModulePrefix(env) : null;
     String imagesDir = optional(env, IMAGES_DIR);
     String bindAddress = bindAddress(env);
     int port = port(env);
@@ -189,6 +196,7 @@ public record MirrorNodeSettings(
         Path.of(dataDir == null ? DEFAULT_DATA_DIR : dataDir),
         registryUrl != null ? url(REGISTRY_URL, registryUrl) : null,
         artifacts ? url(MIRROR_URL, mirrorUrl) : null,
+        goModulePrefix,
         Path.of(artifactsDir == null ? DEFAULT_ARTIFACTS_DIR : artifactsDir),
         images ? url(IMAGE_MIRROR_URL, imageMirrorUrl) : null,
         Path.of(imagesDir == null ? DEFAULT_IMAGES_DIR : imagesDir),
@@ -198,6 +206,30 @@ public record MirrorNodeSettings(
         positive(env, SYNC_PARALLELISM, DEFAULT_SYNC_PARALLELISM),
         imagesBindAddress,
         imagesPort);
+  }
+
+  /**
+   * A Go module path's first element and any further ones, as go checks a module path: a host
+   * name with a dot, in lower case, then path elements. The platform's prefix is {@code qits.<d>}.
+   */
+  private static final java.util.regex.Pattern MODULE_PREFIX =
+      java.util.regex.Pattern.compile(
+          "[a-z0-9-]+(\\.[a-z0-9-]+)+(/[A-Za-z0-9._~-]+)*");
+
+  /** {@link #GO_MODULE_PREFIX} without trailing slashes; null when unset. */
+  static String goModulePrefix(Function<String, String> env) throws Invalid {
+    String value = optional(env, GO_MODULE_PREFIX);
+    if (value == null) {
+      return null;
+    }
+    while (value.endsWith("/")) {
+      value = value.substring(0, value.length() - 1);
+    }
+    if (!MODULE_PREFIX.matcher(value).matches()) {
+      throw new Invalid(
+          GO_MODULE_PREFIX + " is not a Go module path such as qits.example.org: " + value);
+    }
+    return value;
   }
 
   /** Whether the git part runs; alone, for {@code probe}. */
@@ -322,6 +354,8 @@ public record MirrorNodeSettings(
         + registryUrl
         + ", mirrorUrl="
         + mirrorUrl
+        + ", goModulePrefix="
+        + goModulePrefix
         + ", artifactsDir="
         + artifactsDir
         + ", imageMirrorUrl="

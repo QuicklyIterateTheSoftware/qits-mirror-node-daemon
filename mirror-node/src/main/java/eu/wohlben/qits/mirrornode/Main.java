@@ -131,6 +131,7 @@ public class Main {
               new ArtifactStore(settings.artifactsDir()),
               settings.registryUrl(),
               settings.mirrorUrl(),
+              settings.goModulePrefix(),
               ArtifactsProxy.client(),
               bearer,
               ArtifactsProxy.TIMEOUT);

@@ -141,9 +141,15 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   `http://<gw>:47380/artifacts/registry/artifacts/go/go,http://<gw>:47380/artifacts/mirror/mirror/go/golang,off`.
   go takes a plain `http` proxy without `GOINSECURE` and sends no credential over http, so a lease
   sends none here. go asks the hosted path first for every file and falls through only on 404 or
-  410; a 404 is never cached, so a third-party module still costs one forwarded 404 from
-  qits-artifacts per file, while its files come from the node. A 502 (upstream down on a miss)
-  stops go, as it stops Maven and npm.
+  410. A 502 (upstream down on a miss) stops go, as it stops Maven and npm.
+- **Hosted Go lookups outside the platform prefix** (qits-3357): qits-artifacts holds only modules
+  under `qits.<d>/`. With `QITS_MIRROR_NODE_GO_MODULE_PREFIX` set, a lookup on
+  `/artifacts/registry/artifacts/go/<repository>/<module>/` (`@v/list`, `@latest`, `@v/<x>.info|.mod|.zip`)
+  for a module outside it is answered `404` (`text/plain`) by the node, without asking the platform;
+  go then falls through to the proxy path. The module is compared unescaped (`!x` is `X`), equal
+  to the prefix or under it at a `/`. A module under the prefix, `sumdb/…`, a path with a `%` or an
+  escaping go never writes, and everything else under `/artifacts/registry/` are forwarded as
+  before. Unset, every lookup is forwarded: the prefix is never derived from a host name.
 - **Store**: `<ARTIFACTS_DIR>/registry/<path>` and `<ARTIFACTS_DIR>/mirror/<path>`, each file's
   `Content-Type` in `<ARTIFACTS_DIR>/.content-types/<part>/<path>`. A miss is downloaded once (every
   request for the same path meanwhile waits for that download) to a hidden temporary file in the same
@@ -259,6 +265,7 @@ no authentication:
 | `QITS_MIRROR_NODE_PROJECTS_URL` | `https://projects.qits.<d>` (required while git is on) |
 | `QITS_MIRROR_NODE_REGISTRY_URL` | `https://registry.qits.<d>` (required while artifacts or images is on; one variable for both parts) |
 | `QITS_MIRROR_NODE_MIRROR_URL` | `https://mirror.qits.<d>` (required while artifacts is on) |
+| `QITS_MIRROR_NODE_GO_MODULE_PREFIX` | the platform's Go module prefix, `qits.<d>` (qits-artifacts' `qits.artifacts.go.internal-module-prefix`); optional, read while artifacts is on; not a module path exits `2` |
 | `QITS_MIRROR_NODE_ARTIFACTS_DIR` | the artifacts cache; `/var/lib/qits-mirror-node-artifacts` (the runner's volume `qits-system-runner-mirror-artifacts-<id8>`) |
 | `QITS_MIRROR_NODE_IMAGES` | the images part; `false` when unset |
 | `QITS_MIRROR_NODE_IMAGE_MIRROR_URL` | `https://mirror.qits.<d>` (required while images is on) |
