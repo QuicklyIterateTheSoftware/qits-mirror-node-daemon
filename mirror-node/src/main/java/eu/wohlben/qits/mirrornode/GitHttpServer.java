@@ -181,7 +181,10 @@ final class GitHttpServer {
     if (doors(request, gitReadiness, artifactsReadiness, imagesReadiness)) {
       return;
     }
-    if (path != null && (path.equals("/artifacts") || path.startsWith("/artifacts/"))) {
+    if (path != null
+        && (path.equals("/artifacts")
+            || path.startsWith("/artifacts/")
+            || path.startsWith(ArtifactsProxy.NPMJS))) {
       if (artifacts == null) {
         plain(request, 404, "the artifacts part of this mirror is off\n");
       } else {
@@ -198,7 +201,7 @@ final class GitHttpServer {
       plain(
           request,
           403,
-          "this mirror serves /git/, /artifacts/, /ready and /live, and nothing else\n");
+          "this mirror serves /git/, /artifacts/, /npm/npmjs/, /ready and /live, and nothing else\n");
       return;
     }
     String rest = git.group(3);

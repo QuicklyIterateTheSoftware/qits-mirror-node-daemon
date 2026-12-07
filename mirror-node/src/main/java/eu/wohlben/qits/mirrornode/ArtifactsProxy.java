@@ -194,24 +194,14 @@ final class ArtifactsProxy {
       plain(request, 405, "the artifacts mirror is read-only: GET and HEAD only\n");
       return;
     }
-    String uri = request.uri();
-    if (uri == null || !uri.startsWith(PREFIX)) {
-      plain(request, 404, "no such artifacts upstream\n");
-      return;
-    }
-    String afterPrefix = uri.substring(PREFIX.length());
-    int slash = afterPrefix.indexOf('/');
-    String part = slash < 0 ? afterPrefix : afterPrefix.substring(0, slash);
-    int partQuery = part.indexOf('?');
-    if (partQuery >= 0) {
-      part = part.substring(0, partQuery);
-    }
-    String base = upstreams.get(part);
+    Route route = route(request.uri());
+    String base = route == null ? null : upstreams.get(route.part());
     if (base == null) {
       plain(request, 404, "no such artifacts upstream: /artifacts/registry/ or /artifacts/mirror/\n");
       return;
     }
-    String pathAndQuery = slash < 0 ? "" : afterPrefix.substring(slash);
+    String part = route.part();
+    String pathAndQuery = route.pathAndQuery();
     int q = pathAndQuery.indexOf('?');
     String path = q < 0 ? pathAndQuery : pathAndQuery.substring(0, q);
     String query = q < 0 ? null : pathAndQuery.substring(q + 1);
@@ -244,6 +234,73 @@ final class ArtifactsProxy {
     Map<String, String> headers = forwardedHeaders(request);
     Forward forward = new Forward(request, context, upstream, headers, host);
     workers.execute(forward::run);
+  }
+
+  /** Which upstream a request is for, and the path (with its query) asked of it. */
+  record Route(String part, String pathAndQuery) {}
+
+  /** qits-mirror's npmjs path: what a lockfile's {@code mirror.qits} tarball urls start with. */
+  static final String NPMJS = "/npm/npmjs/";
+
+  /** qits-artifacts' npm repositories: what a lockfile's {@code registry.qits} urls start with. */
+  static final String HOSTED_NPM = "/artifacts/npm/";
+
+  /** The node's npm registry for unscoped names, as {@code QITS_NODE_NPM_PROXY_URL} names it. */
+  static final String NPM_REGISTRY = PREFIX + "mirror" + NPMJS.substring(0, NPMJS.length() - 1);
+
+  /**
+   * The upstream and path a request URI names, or null for none.
+   *
+   * <p>{@code /artifacts/<part><path>} asks {@code <part>}'s upstream for {@code <path>}. Besides
+   * that, <b>an npm lockfile's own path</b> (qits-3294): {@code npm ci} fetches every tarball from
+   * the lockfile's {@code resolved} url, which names the platform hosts, and the only way to send it
+   * here instead is npm's {@code replace-registry-host=always}, which moves every such url onto the
+   * DEFAULT registry's host — {@code @qits} tarballs included — keeping the lockfile's path. Older
+   * npm swaps the host alone ({@code /npm/npmjs/…}, {@code /artifacts/npm/…} at the root); npm 11
+   * puts the path under the registry's own path besides ({@code /artifacts/mirror/npm/npmjs/npm/
+   * npmjs/…}, {@code /artifacts/mirror/npm/npmjs/artifacts/npm/…}). Both shapes are answered, from
+   * the upstream the path names and under the same store key as the prefixed route. Neither shape
+   * is a url npmjs or qits-artifacts serves under that registry path, so nothing else is shadowed.
+   */
+  static Route route(String uri) {
+    if (uri == null) {
+      return null;
+    }
+    if (uri.startsWith(NPM_REGISTRY + "/")) {
+      Route nested = lockfile(uri.substring(NPM_REGISTRY.length()));
+      if (nested != null) {
+        return nested;
+      }
+    }
+    Route root = lockfile(uri);
+    if (root != null) {
+      return root;
+    }
+    if (!uri.startsWith(PREFIX)) {
+      return null;
+    }
+    String afterPrefix = uri.substring(PREFIX.length());
+    int slash = afterPrefix.indexOf('/');
+    String part = slash < 0 ? afterPrefix : afterPrefix.substring(0, slash);
+    int partQuery = part.indexOf('?');
+    if (partQuery >= 0) {
+      part = part.substring(0, partQuery);
+    }
+    if (!"registry".equals(part) && !"mirror".equals(part)) {
+      return null;
+    }
+    return new Route(part, slash < 0 ? "" : afterPrefix.substring(slash));
+  }
+
+  /** A lockfile's own path: which platform host it names, by its path alone. */
+  private static Route lockfile(String pathAndQuery) {
+    if (pathAndQuery.startsWith(NPMJS)) {
+      return new Route("mirror", pathAndQuery);
+    }
+    if (pathAndQuery.startsWith(HOSTED_NPM)) {
+      return new Route("registry", pathAndQuery);
+    }
+    return null;
   }
 
   /** A cached file: its stored type, its size, and on GET its bytes from disk. */

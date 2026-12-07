@@ -194,6 +194,72 @@ class ArtifactsProxyTest {
     assertEquals(1, mirror.hits("/npm/npmjs/lodash/-/lodash-4.17.21.tgz"));
   }
 
+  // --- npm lockfile paths (qits-3294) ------------------------------------------------------------
+
+  static final String NPMJS_TARBALL = "/npm/npmjs/is-number/-/is-number-7.0.0.tgz";
+  static final String HOSTED_TARBALL = "/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz";
+
+  @Test
+  void lockfileTarballPathsAreServedInBothShapesNpmSendsFromOneCache() throws Exception {
+    byte[] isNumber = {1, 2, 3};
+    byte[] angular = {4, 5, 6};
+    mirror.answer(NPMJS_TARBALL, 200, "application/octet-stream", isNumber);
+    registry.answer(HOSTED_TARBALL, 200, "application/octet-stream", angular);
+    proxy.start();
+
+    // replace-registry-host=always against the routed default registry
+    // http://<gw>:47380/artifacts/mirror/npm/npmjs/: npm 11 nests the lockfile path under the
+    // registry's own path; older npm swaps the host alone.
+    String nested = ArtifactsProxy.NPM_REGISTRY;
+    for (String path : List.of(nested + NPMJS_TARBALL, NPMJS_TARBALL, "/artifacts/mirror" + NPMJS_TARBALL)) {
+      HttpResponse<byte[]> answer = get(path, Map.of());
+      assertEquals(200, answer.statusCode(), path);
+      assertArrayEquals(isNumber, answer.body(), path);
+    }
+    for (String path :
+        List.of(nested + HOSTED_TARBALL, HOSTED_TARBALL, "/artifacts/registry" + HOSTED_TARBALL)) {
+      HttpResponse<byte[]> answer = get(path, Map.of());
+      assertEquals(200, answer.statusCode(), path);
+      assertArrayEquals(angular, answer.body(), path);
+    }
+    assertEquals(1, mirror.hits(NPMJS_TARBALL), "one download for every shape");
+    assertEquals(1, registry.hits(HOSTED_TARBALL), "one download for every shape");
+    assertEquals(2, registry.total.get() + mirror.total.get());
+
+    // The lockfile paths are as read-only as the rest.
+    for (String method : List.of("PUT", "POST", "DELETE")) {
+      assertEquals(405, send(method, NPMJS_TARBALL).statusCode(), method);
+      assertEquals(405, send(method, HOSTED_TARBALL).statusCode(), method);
+      assertEquals(405, send(method, nested + HOSTED_TARBALL).statusCode(), method);
+    }
+    assertEquals(400, raw("GET", "/npm/npmjs/a/../../../etc/passwd"));
+    assertEquals(400, raw("GET", "/artifacts/npm/npm/%2e%2e/x.tgz"));
+  }
+
+  @Test
+  void aLockfilePathShadowsNoPackageOfTheSameName() {
+    String nested = ArtifactsProxy.NPM_REGISTRY;
+    // npmjs packages named npm and artifacts, through the routed registry, stay npmjs reads.
+    assertEquals(
+        new ArtifactsProxy.Route("mirror", "/npm/npmjs/npm"), ArtifactsProxy.route(nested + "/npm"));
+    assertEquals(
+        new ArtifactsProxy.Route("mirror", "/npm/npmjs/npm/-/npm-11.0.0.tgz"),
+        ArtifactsProxy.route(nested + "/npm/-/npm-11.0.0.tgz"));
+    assertEquals(
+        new ArtifactsProxy.Route("mirror", "/npm/npmjs/artifacts/-/artifacts-1.0.0.tgz"),
+        ArtifactsProxy.route(nested + "/artifacts/-/artifacts-1.0.0.tgz"));
+    // The prefixed routes are what they always were, queries kept.
+    assertEquals(
+        new ArtifactsProxy.Route("registry", "/artifacts/maven/maven/x.jar?a=b"),
+        ArtifactsProxy.route("/artifacts/registry/artifacts/maven/maven/x.jar?a=b"));
+    assertEquals(
+        new ArtifactsProxy.Route("mirror", "/npm/npmjs/lodash?write=true"),
+        ArtifactsProxy.route("/npm/npmjs/lodash?write=true"));
+    assertEquals(null, ArtifactsProxy.route("/artifacts/elsewhere/x"));
+    assertEquals(null, ArtifactsProxy.route("/artifacts/maven/maven/x.jar"));
+    assertEquals(null, ArtifactsProxy.route("/npm/other/x"));
+  }
+
   @Test
   void anUpstream404IsAnsweredButNotCached() throws Exception {
     registry.answer(JAR, 404, "text/plain", "not here".getBytes(StandardCharsets.UTF_8));
@@ -278,6 +344,8 @@ class ArtifactsProxyTest {
     int gitPort = listen(gitOnly);
     try {
       assertEquals(404, statusOn(gitPort, "/artifacts/registry" + JAR));
+      assertEquals(404, statusOn(gitPort, NPMJS_TARBALL));
+      assertEquals(404, statusOn(gitPort, HOSTED_TARBALL));
       assertEquals(200, statusOn(gitPort, "/ready"));
       assertEquals(200, statusOn(gitPort, "/ready/git"));
       assertEquals(503, statusOn(gitPort, "/ready/artifacts"));

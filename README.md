@@ -153,6 +153,15 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   200 is rewritten to `http://<the request's Host>/artifacts/registry/` resp. `/artifacts/mirror/`,
   the rest of the url kept and `Content-Length` recomputed, so tarballs come through the cache.
   Bodies over 32 MiB are passed through unmodified (two at most are buffered at once).
+- **npm lockfile paths** (qits-3294): `npm ci` fetches every tarball from the lockfile's `resolved`
+  url, which names `registry.qits` or `mirror.qits`; lockfiles keep those names. A routed lease
+  sets npm's `replace-registry-host=always`, which moves every such url onto the default registry's
+  host — the `@qits` scope's too — and keeps the lockfile's path: older npm swaps only the host
+  (`/npm/npmjs/…`, `/artifacts/npm/…`), npm 11 also puts the path under the registry's own
+  (`/artifacts/mirror/npm/npmjs/npm/npmjs/…`, `/artifacts/mirror/npm/npmjs/artifacts/npm/…`). All
+  four are answered from the upstream the lockfile path names (`/npm/npmjs/…` from `MIRROR_URL`,
+  `/artifacts/npm/…` from `REGISTRY_URL`), under the same store key as the prefixed route, so a
+  tarball cached by either is served to both. pnpm needs none of it: its lockfile holds no urls.
 - **Upstream down**: a hit is served regardless; a miss or a forwarded path answers `502`. Connect,
   first byte and every idle gap in a body are each bounded by 30 s.
 - **Paths**: `..` and `.` (also `%2e`-encoded), empty segments (an absolute path), a backslash, `%5C`,
@@ -210,6 +219,7 @@ listens only where every lease already holds a githost read credential):
 | anything else under `/git/`, `git-receive-pack` included | `403` (`404` while git is off) |
 | a repository the mirror does not hold | `404` — never proxied to githost |
 | `GET\|HEAD /artifacts/registry/<path>`, `/artifacts/mirror/<path>` | the artifacts part, above; `404` while it is off |
+| `GET\|HEAD /npm/npmjs/<path>`, `/artifacts/npm/<path>` | an npm lockfile path, as `/artifacts/mirror/npm/npmjs/<path>` resp. `/artifacts/registry/artifacts/npm/<path>` (qits-3294); `404` while the artifacts part is off |
 | any other method under `/artifacts/` | `405` |
 | `GET /live` | `200` whenever the server answers, whatever any part's readiness — the image's `HEALTHCHECK` (`probe`), so the two parts are never coupled through the container's health |
 | `GET /ready` | `200` once every part that is on is ready, else `503` with the reasons. With only git on, exactly what it always meant |
