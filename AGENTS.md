@@ -7,9 +7,11 @@ and its release); where it differs, it says why.
 
 ## The rules that shape everything
 
-**A clone of this repo alone builds and tests green.** No docker, no prior `mvn install` elsewhere,
-no credentials, no platform maven repository — the reactor depends on Quarkus alone. `./mvnw verify`
-is the gate, and it needs `git` with `http-backend` on the machine (Alpine: the `git-daemon`
+**A clone of this repo alone builds and tests green.** No docker and no prior `mvn install`
+elsewhere. The binary depends on Quarkus alone; only the suite reads the platform maven repository,
+for the pact against the githost (`GithostPactTest`: qits-pact-consumer and the githost's golden
+masters, qits-3387), so `./mvnw verify` needs the `qits-maven` login `qits registry-login` writes.
+It is the gate, and it needs `git` with `http-backend` on the machine (Alpine: the `git-daemon`
 package; maven-base carries it).
 
 **It compiles to a fully static musl GraalVM native image** (`docker/Dockerfile.musl-builder`, a copy
@@ -97,7 +99,7 @@ stand-ins exactly as `Main.run` wires it. `--version` and `probe` are answered b
 
 Plain JUnit 5. **No Mockito, no `@QuarkusTest`.** Real processes and real sockets where the thing
 under test *is* the integration: the end-to-end test runs real git against a stand-in platform
-(`StandInPlatform`: githost as `git http-backend` over bare repositories, the projects listing, the
+(`StandInPlatform`: githost as `git http-backend` over bare repositories, the project and repository listings, the
 token endpoint and the event stream, on one loopback port, every door but the token endpoint
 refusing a request without the minted bearer). Its git is hermetic (`Gits.environment`:
 `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), so neither a developer's nor a workspace's

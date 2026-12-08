@@ -79,7 +79,7 @@ class MirrorNodeEndToEndTest {
     MirrorStore store = new MirrorStore(data, platform.origin() + "/git", git, bearer);
     node =
         new MirrorNode(
-            new ProjectsDirectory(platformHttp, platform.origin(), bearer)::list,
+            new ProjectsDirectory(platformHttp, platform.origin(), platform.origin(), bearer)::list,
             store,
             2,
             Duration.ofMillis(200),

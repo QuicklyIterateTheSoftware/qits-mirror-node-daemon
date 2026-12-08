@@ -116,7 +116,9 @@ public class Main {
       MirrorStore store = new MirrorStore(settings.dataDir(), settings.githostUrl(), git, bearer);
       node =
           new MirrorNode(
-              new ProjectsDirectory(http, settings.projectsUrl(), bearer)::list,
+              new ProjectsDirectory(
+                      http, settings.projectsUrl(), settings.githostApiUrl(), bearer)
+                  ::list,
               store,
               settings.syncParallelism(),
               MirrorNode.FIRST_RETRY,

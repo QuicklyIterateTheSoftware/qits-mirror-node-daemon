@@ -18,10 +18,11 @@ import java.util.Objects;
 import org.jboss.logging.Logger;
 
 /**
- * Reads every repository of every project from qits-projects — the two doors {@code qits projects
- * list} and {@code qits repositories list --project} call: {@code GET /projects/api/projects}, then
- * {@code GET /projects/api/projects/{id}/repositories} for each. Both admit {@code qits:agent}, the
- * mirror client's one role.
+ * Reads every repository of every project: the projects from qits-projects, {@code GET
+ * /projects/api/projects}, then each project's repositories from the githost, {@code GET
+ * /githost/api/projects/{id}/repositories}, which answers the same {@code entries[].repository}
+ * since the githost owns the repository rows (qits-3387). Both APIs admit {@code qits:agent}, the
+ * mirror client's one role, and both get the same bearer.
  *
  * <p><b>"Every non-archived repository" is every repository the door lists.</b> The archived state is
  * {@code repository.archived} in each repository's own {@code .config/qits/repository.yml}
@@ -40,11 +41,17 @@ final class ProjectsDirectory {
 
   private final HttpClient http;
   private final String projectsUrl;
+  private final String githostUrl;
   private final TokenSource bearer;
 
-  ProjectsDirectory(HttpClient http, String projectsUrl, TokenSource bearer) {
+  /**
+   * @param projectsUrl qits-projects' origin, {@code https://projects.qits.<d>}
+   * @param githostUrl the githost's origin for its APIs, {@code https://githost.qits.<d>}
+   */
+  ProjectsDirectory(HttpClient http, String projectsUrl, String githostUrl, TokenSource bearer) {
     this.http = http;
     this.projectsUrl = projectsUrl;
+    this.githostUrl = githostUrl;
     this.bearer = bearer;
   }
 
@@ -62,29 +69,39 @@ final class ProjectsDirectory {
       if (project.getValue("slug") instanceof String slug && Repo.segment(slug)) {
         slugs.put(slug, projectId);
       }
-      JsonObject listing =
-          get(
-              projectsUrl
-                  + "/projects/api/projects/"
-                  + URLEncoder.encode(projectId, StandardCharsets.UTF_8)
-                  + "/repositories");
-      for (JsonObject repository : objects(listing.getValue("entries"), "repository")) {
-        try {
-          repos.add(
-              new Repo(
-                  repository.getString("id"),
-                  // The row's own projectId when it says one, which is always the id.
-                  Objects.requireNonNullElse(repository.getString("projectId"), projectId),
-                  repository.getString("name")));
-        } catch (IllegalArgumentException | ClassCastException odd) {
-          LOG.warnf(
-              "the repository listing of project %s has a row the mirror cannot hold (%s); skipped",
-              projectId,
-              odd.getMessage());
-        }
-      }
+      repos.addAll(repositories(projectId));
     }
     return new Catalog(repos, slugs);
+  }
+
+  /**
+   * One project's repositories, from the githost. Any answer but a 200 with an {@code entries}
+   * array is an exception, so {@link #list} answers no partial listing.
+   */
+  List<Repo> repositories(String projectId) throws IOException, InterruptedException {
+    JsonObject listing =
+        get(
+            githostUrl
+                + "/githost/api/projects/"
+                + URLEncoder.encode(projectId, StandardCharsets.UTF_8)
+                + "/repositories");
+    List<Repo> repos = new ArrayList<>();
+    for (JsonObject repository : objects(listing.getValue("entries"), "repository")) {
+      try {
+        repos.add(
+            new Repo(
+                repository.getString("id"),
+                // The row's own projectId when it says one, which is always the id.
+                Objects.requireNonNullElse(repository.getString("projectId"), projectId),
+                repository.getString("name")));
+      } catch (IllegalArgumentException | ClassCastException odd) {
+        LOG.warnf(
+            "the repository listing of project %s has a row the mirror cannot hold (%s); skipped",
+            projectId,
+            odd.getMessage());
+      }
+    }
+    return repos;
   }
 
   /** Each {@code entries[i].<field>} that is an object. */

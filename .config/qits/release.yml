@@ -25,8 +25,16 @@ artifacts:
   # where `makeBom` writes it — and checks on the last step that it reached the store.
   - { type: maven, name: "eu.wohlben.qits:qits-mirror-node-image", path: mirror-node-image, sbom: mirror-node-image/target/sbom.json }
 
-# NO `contracts:`. The mirror calls qits-idp's token endpoint, qits-projects' two listing doors and
-# qits-events' stream, and pacts none of them yet; it serves no HTTP door any qits component calls.
+# THE CONSUMER PACT this daemon writes, flat in `pacts/`: qits-githost-goservice, a project's
+# repositories (mirror-node/src/test/.../GithostPactTest, qits-3387). The platform packs it as
+# eu.wohlben.qits:qits-mirror-node-daemon-pacts-qits-githost-goservice and publishes it only when it
+# changed. The mirror's other calls (qits-idp's token endpoint, qits-projects' project listing and
+# qits-events' stream) are not pacted yet. It serves no HTTP API any qits component calls, so it
+# records no golden masters.
+contracts:
+  application: qits-mirror-node-daemon
+  pacts:
+    qits-githost-goservice: { packages: [maven] }
 
 # AN IMAGE AND A PIN JAR FROM A DAEMON TREE, WHICH NO ARCHETYPE PUBLISHES — qits-system-runner-
 # daemon's shape: `daemon` names the family (the repository is a daemon, a static musl binary), and
@@ -47,7 +55,11 @@ release-request:
       # covers a qits-ci too old to inject $QITS_DOMAIN.
       qits_domain=${QITS_DOMAIN:-wohlben.eu}
       export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$qits_domain/mirror/maven/central}"
-      ./mvnw -B -ntp -s .qits-maven-settings.xml verify
+      # The suite's pact reader and the githost's golden masters come from the hosted repository
+      # (qits-3387).
+      export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$qits_domain/artifacts/maven/maven}"
+      ./mvnw -B -ntp -s .qits-maven-settings.xml verify \
+        -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL"
 
   - image: qits/build-images/ci-base:latest
     build: true

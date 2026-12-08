@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Everything the mirror dials, on one loopback port: qits-idp's token endpoint, qits-projects'
- * two listing doors, qits-events' stream and a githost that is a directory of bare repositories
- * served by the real {@code git http-backend}. Every door but the token endpoint refuses a request
+ * project listing, the githost's repository listing (qits-3387), qits-events' stream and a githost
+ * that is a directory of bare repositories served by the real {@code git http-backend}. Every door but the token endpoint refuses a request
  * without the minted bearer, so a green test proves the bearer reached each of them — githost's
  * through git's environment-scoped {@code extraHeader}.
  */
@@ -60,6 +60,7 @@ final class StandInPlatform implements AutoCloseable {
     server.setExecutor(Executors.newCachedThreadPool());
     server.createContext("/idp/token", this::token);
     server.createContext("/projects/api/projects", this::projects);
+    server.createContext("/githost/api/projects/", this::repositories);
     server.createContext("/events/api/stream", this::stream);
     server.createContext("/git/", this::githost);
     server.start();
@@ -105,7 +106,16 @@ final class StandInPlatform implements AutoCloseable {
               .encode());
       return;
     }
-    if (path.equals("/projects/api/projects/" + projectId + "/repositories")) {
+    respond(exchange, 404, "{}");
+  }
+
+  /** The githost's repository listing of the one project, as {@code entries[].repository}. */
+  private void repositories(HttpExchange exchange) throws IOException {
+    if (!authorized(exchange)) {
+      return;
+    }
+    String path = exchange.getRequestURI().getPath();
+    if (path.equals("/githost/api/projects/" + projectId + "/repositories")) {
       JsonArray entries = new JsonArray();
       repositories.forEach(
           (id, name) ->

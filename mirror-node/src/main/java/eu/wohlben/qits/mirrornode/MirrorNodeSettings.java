@@ -329,6 +329,21 @@ public record MirrorNodeSettings(
     return port;
   }
 
+  /**
+   * The githost's origin for its APIs, {@code https://githost.qits.<d>}: {@link #githostUrl} without
+   * its {@code /git} path (qits-3387). The githost serves {@code /git} and {@code /githost} on one
+   * host, so the address the runner already passes names both, and no new variable is needed. A
+   * git base that does not end in {@code /git} is taken as the origin itself. Null when git is off.
+   */
+  public String githostApiUrl() {
+    if (githostUrl == null) {
+      return null;
+    }
+    return githostUrl.endsWith("/git")
+        ? githostUrl.substring(0, githostUrl.length() - "/git".length())
+        : githostUrl;
+  }
+
   /** Never the secret: this is what a log line may say about the settings. */
   @Override
   public String toString() {

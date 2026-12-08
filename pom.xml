@@ -5,11 +5,11 @@
     <modelVersion>4.0.0</modelVersion>
 
     <!-- Standalone parent for qits-mirror-node-daemon (qits-3003), qits-ci-daemon's root with this
-         repository's names: the quarkus-bom import and the compiler/surefire pins, and nothing else.
-         Unlike qits-system-runner-daemon it declares no platform maven repository: the binary is
-         built on Quarkus alone (no qits-runner-toolkit, no published protocol), so a clone of this
-         repo alone must `./mvnw verify` green against Central. It publishes one jar of its own,
-         mirror-node-image (qits-3010), and that jar depends on nothing.
+         repository's names: the quarkus-bom import, the compiler/surefire pins and the test-scoped
+         pact against the githost (qits-3387). The binary is built on Quarkus alone (no
+         qits-runner-toolkit, no published protocol); only the suite reads the platform maven
+         repository below, for the pact reader and the githost's golden masters. It publishes one jar
+         of its own, mirror-node-image (qits-3010), and that jar depends on nothing.
 
          The version is 1.0.0-SNAPSHOT until the first release stamps it; the release flow rewrites
          every <version> here to the tag it cuts, and the image is pushed under that tag. -->
@@ -36,6 +36,16 @@
 
         <compiler-plugin.version>3.15.0</compiler-plugin.version>
         <surefire-plugin.version>3.5.4</surefire-plugin.version>
+
+        <!-- The consumer pact against the githost (test scope, qits-3387): the platform's shared
+             golden-master reader, which brings pact-jvm, and what the githost answers in each
+             provider state. Exact pins; qits-maintenance bumps them. -->
+        <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
+        <qits.githost-golden-masters.version>2026.1208.101250</qits.githost-golden-masters.version>
+
+        <!-- Where the platform publishes it. Overridden by CI (-Dqits.maven.repository.url); the
+             default below is the public host. -->
+        <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
     </properties>
 
     <dependencyManagement>
@@ -49,8 +59,29 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-pact-consumer</artifactId>
+                <version>${qits.pact-consumer.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-githost-golden-masters</artifactId>
+                <version>${qits.githost-golden-masters.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
+
+    <!-- The platform's own Maven repository: the pact reader and the golden masters live only here.
+         The id has to stay `qits-maven`: it is what .qits-maven-settings.xml's exact-id mirror
+         matches. The host answers 401 anonymously: build with `-s .qits-maven-settings.xml` and the
+         QITS_MAVEN_* variables it reads, or give ~/.m2/settings.xml a `qits-maven` server. -->
+    <repositories>
+        <repository>
+            <id>qits-maven</id>
+            <url>${qits.maven.repository.url}</url>
+        </repository>
+    </repositories>
 
     <build>
         <pluginManagement>

@@ -92,9 +92,9 @@ keeps on the node.
 
 ## What it does
 
-- **Initial sync.** Reads every repository of every project from qits-projects (`GET
-  /projects/api/projects`, then `GET /projects/api/projects/{id}/repositories` — the doors `qits
-  projects list` and `qits repositories list --project` call) and `git clone --mirror`s each from
+- **Initial sync.** Reads every project from qits-projects (`GET /projects/api/projects`), then
+  each project's repositories from the githost (`GET /githost/api/projects/{id}/repositories`, at
+  `QITS_MIRROR_NODE_GITHOST_URL` without its `/git`; qits-3387), and `git clone --mirror`s each from
   `<githostUrl>/<projectId>/<name>` into `<dataDir>/<projectId>/<name>.git`, two at a time. A clone
   lands in a hidden sibling and is renamed into place, so a restart resumes: finished mirrors are
   fetched, unfinished ones swept and cloned again. Each fresh clone gets one `repack -a -d -b`, so
@@ -260,9 +260,9 @@ no authentication:
 | `QITS_MIRROR_NODE_TOKEN_URL` | `https://idp.qits.<d>/idp/token` (required) |
 | `QITS_MIRROR_NODE_GIT` | the git part; `true` when unset |
 | `QITS_MIRROR_NODE_ARTIFACTS` | the artifacts part; `false` when unset |
-| `QITS_MIRROR_NODE_GITHOST_URL` | `https://githost.qits.<d>/git` (required while git is on) |
+| `QITS_MIRROR_NODE_GITHOST_URL` | `https://githost.qits.<d>/git` (required while git is on); without its `/git`, also where the repository listing is read (qits-3387) |
 | `QITS_MIRROR_NODE_EVENTS_URL` | `https://events.qits.<d>` (required while git is on) |
-| `QITS_MIRROR_NODE_PROJECTS_URL` | `https://projects.qits.<d>` (required while git is on) |
+| `QITS_MIRROR_NODE_PROJECTS_URL` | `https://projects.qits.<d>` (required while git is on; the project listing) |
 | `QITS_MIRROR_NODE_REGISTRY_URL` | `https://registry.qits.<d>` (required while artifacts or images is on; one variable for both parts) |
 | `QITS_MIRROR_NODE_MIRROR_URL` | `https://mirror.qits.<d>` (required while artifacts is on) |
 | `QITS_MIRROR_NODE_GO_MODULE_PREFIX` | the platform's Go module prefix, `qits.<d>` (qits-artifacts' `qits.artifacts.go.internal-module-prefix`); optional, read while artifacts is on; not a module path exits `2` |

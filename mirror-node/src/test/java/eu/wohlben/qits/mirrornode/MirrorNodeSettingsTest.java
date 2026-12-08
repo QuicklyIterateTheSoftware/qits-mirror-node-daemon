@@ -40,6 +40,30 @@ class MirrorNodeSettingsTest {
   }
 
   @Test
+  void theGithostsApisAreReadAtTheGitBasesOriginWithNoNewVariable() throws Exception {
+    // qits-3387: the repository listing is the githost's, at /githost/api on the same host as /git.
+    assertEquals(
+        "https://githost.qits.example.org",
+        MirrorNodeSettings.parse(runnerEnvironment()::get).githostApiUrl());
+
+    Map<String, String> env = runnerEnvironment();
+    env.put("QITS_MIRROR_NODE_GITHOST_URL", "https://githost.qits.example.org");
+    assertEquals(
+        "https://githost.qits.example.org",
+        MirrorNodeSettings.parse(env::get).githostApiUrl(),
+        "a base without /git is the origin itself");
+
+    env.remove("QITS_MIRROR_NODE_GITHOST_URL");
+    env.remove("QITS_MIRROR_NODE_EVENTS_URL");
+    env.remove("QITS_MIRROR_NODE_PROJECTS_URL");
+    env.put("QITS_MIRROR_NODE_GIT", "false");
+    env.put("QITS_MIRROR_NODE_IMAGES", "true");
+    env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org");
+    env.put("QITS_MIRROR_NODE_IMAGE_MIRROR_URL", "https://mirror.qits.example.org");
+    assertEquals(null, MirrorNodeSettings.parse(env::get).githostApiUrl(), "none while git is off");
+  }
+
+  @Test
   void aMissingVariableIsNamedAndEveryOneOfThemAtOnce() {
     Map<String, String> env = runnerEnvironment();
     env.remove("QITS_MIRROR_NODE_CLIENT_SECRET");
