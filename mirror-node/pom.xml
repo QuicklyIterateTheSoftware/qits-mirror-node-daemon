@@ -53,6 +53,18 @@
             <artifactId>qits-githost-golden-masters</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <!-- InventoryPactTest: the inventory reads of qits-artifacts-goservice and qits-mirror
+                 (qits-3020). -->
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-artifacts-goservice-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-mirror-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

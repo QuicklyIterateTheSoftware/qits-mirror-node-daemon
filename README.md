@@ -209,7 +209,7 @@ On only with `QITS_MIRROR_NODE_IMAGES=true`, on its own listener (below).
   mirror. No `WWW-Authenticate` is passed on.
 - **Eviction.** Over `IMAGES_MAX_BYTES` the least-recently-read entries are evicted after each fill,
   never one being served or filled. The order is kept in memory and in the files' mtimes, so a
-  restart rebuilds it from disk. Dropping what the platform's GC removed is qits-3020.
+  restart rebuilds it from disk. Dropping what the platform's GC removed is the inventory sync, below.
 - **Upstream auth.** A `401` with `WWW-Authenticate: Bearer realm=…,service=…,scope=…` is answered
   with a `GET` of the realm (service and scope as query parameters) and HTTP Basic of the
   node-mirror client; the `token` (or `access_token`) is held per upstream host until shortly before
@@ -219,6 +219,31 @@ On only with `QITS_MIRROR_NODE_IMAGES=true`, on its own listener (below).
 
 Every upstream fill logs one INFO line, `filled sha256:<hex> from <host> (<n> bytes in <t> ms)`, so a
 live check can tell a hit (no line) from a fill.
+
+## Inventory sync (qits-3020)
+
+What the platform GC removed leaves the node too, by pull: at start and every
+`QITS_MIRROR_NODE_INVENTORY_INTERVAL` (6 h), `InventorySync` reads what the upstreams still hold and
+deletes the cached copies of the rest. A node that was offline while the GC ran catches up on its
+first run after it starts.
+
+- **Registry part** (`<artifactsDir>/registry/<path>`): qits-artifacts' `GET
+  /artifacts/api/inventory/files`. A file is deleted, with its content type, when the inventory
+  names neither its path nor the path it is a checksum of (`.md5`, `.sha1`, `.sha256`, `.sha512`).
+- **Images**: qits-artifacts' `GET /artifacts/api/inventory/digests` and qits-mirror's `GET
+  /mirror/api/inventory/digests`. One file serves both upstreams, so a digest is deleted only when
+  both inventories were read whole and neither names it.
+- **Mirror part** (`<artifactsDir>/mirror/<path>`: Maven Central, npmjs, the Go proxy): never
+  touched. qits-mirror's last-access eviction never sees a node's hits, and those bytes are never
+  wrong to serve.
+- **Only a complete inventory deletes.** Every page is read to `next: null`; any failure, any
+  non-200 (qits-artifacts answers `503` while its store is still copied from the Java service), a
+  malformed page or a cursor that does not move deletes nothing for that part.
+- **Never a new or busy entry.** Only an entry put in place (or, for an image, read) before the read
+  began is deleted, and never one being served or filled.
+
+Each run logs one line per part: `inventory sync, registry files: <n> kept, <n> deleted, <n> skipped
+(…)`, or `inventory sync, images: nothing deleted because <reason>` as a WARN.
 
 ## Endpoints
 
@@ -285,6 +310,7 @@ no authentication:
 | `QITS_MIRROR_NODE_PORT` | `8080` when unset; the runner passes `47380` |
 | `QITS_MIRROR_NODE_AUDIENCE` | the token's audience; `qits-platform` |
 | `QITS_MIRROR_NODE_SYNC_PARALLELISM` | clones and fetches at once; `2` |
+| `QITS_MIRROR_NODE_INVENTORY_INTERVAL` | the inventory sync's interval while artifacts or images is on: `90s`, `30m`, `6h`, `1d` or ISO-8601 (`PT6H`); `6h` when unset, at least a second |
 
 A start with a required variable missing exits `2`, naming every one it lacks; so does a flag that
 is not `true`/`false`, every part off, both listeners on one port, or a directory it cannot create.

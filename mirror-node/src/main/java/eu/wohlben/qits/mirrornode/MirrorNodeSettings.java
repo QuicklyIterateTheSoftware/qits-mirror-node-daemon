@@ -2,6 +2,7 @@ package eu.wohlben.qits.mirrornode;
 
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -57,6 +58,9 @@ import java.util.function.Function;
  *     gateway, because buildkitd on that network is the cache's only client; {@code 0.0.0.0} when
  *     unset
  * @param imagesPort the images listener's port, 47381
+ * @param inventoryInterval how long after one inventory sync ends the next begins ({@code
+ *     QITS_MIRROR_NODE_INVENTORY_INTERVAL}, qits-3020): {@code 6h} unless set; {@code 90s}, {@code
+ *     30m}, {@code 6h}, {@code 1d} or an ISO-8601 duration ({@code PT6H}). The first runs at start.
  */
 public record MirrorNodeSettings(
     String clientId,
@@ -81,7 +85,8 @@ public record MirrorNodeSettings(
     int port,
     int syncParallelism,
     String imagesBindAddress,
-    int imagesPort) {
+    int imagesPort,
+    Duration inventoryInterval) {
 
   public static final String PREFIX = "QITS_MIRROR_NODE_";
   public static final String CLIENT_ID = PREFIX + "CLIENT_ID";
@@ -107,6 +112,7 @@ public record MirrorNodeSettings(
   public static final String IMAGES_MAX_BYTES = PREFIX + "IMAGES_MAX_BYTES";
   public static final String IMAGES_BIND_ADDRESS = PREFIX + "IMAGES_BIND_ADDRESS";
   public static final String IMAGES_PORT = PREFIX + "IMAGES_PORT";
+  public static final String INVENTORY_INTERVAL = PREFIX + "INVENTORY_INTERVAL";
 
   /** The exit code of a start refused for its environment, the runner toolkit's {@code 2}. */
   public static final int MISCONFIGURED = 2;
@@ -205,7 +211,42 @@ public record MirrorNodeSettings(
         port,
         positive(env, SYNC_PARALLELISM, DEFAULT_SYNC_PARALLELISM),
         imagesBindAddress,
-        imagesPort);
+        imagesPort,
+        inventoryInterval(env));
+  }
+
+  private static final java.util.regex.Pattern SHORT_DURATION =
+      java.util.regex.Pattern.compile("(\\d+)([smhd])");
+
+  /** {@link #INVENTORY_INTERVAL}: {@code <n>s|m|h|d} or ISO-8601, at least a second. */
+  static Duration inventoryInterval(Function<String, String> env) throws Invalid {
+    String value = optional(env, INVENTORY_INTERVAL);
+    if (value == null) {
+      return InventorySync.DEFAULT_INTERVAL;
+    }
+    Duration interval;
+    java.util.regex.Matcher shortForm = SHORT_DURATION.matcher(value);
+    try {
+      if (shortForm.matches()) {
+        long amount = Long.parseLong(shortForm.group(1));
+        interval =
+            switch (shortForm.group(2)) {
+              case "s" -> Duration.ofSeconds(amount);
+              case "m" -> Duration.ofMinutes(amount);
+              case "h" -> Duration.ofHours(amount);
+              default -> Duration.ofDays(amount);
+            };
+      } else {
+        interval = Duration.parse(value);
+      }
+    } catch (ArithmeticException | java.time.format.DateTimeParseException | NumberFormatException bad) {
+      throw new Invalid(
+          INVENTORY_INTERVAL + " is not a duration such as 6h, 30m or PT6H: " + value);
+    }
+    if (interval.compareTo(Duration.ofSeconds(1)) < 0) {
+      throw new Invalid(INVENTORY_INTERVAL + " must be at least a second: " + value);
+    }
+    return interval;
   }
 
   /**
@@ -389,6 +430,8 @@ public record MirrorNodeSettings(
         + imagesBindAddress
         + ", imagesPort="
         + imagesPort
+        + ", inventoryInterval="
+        + inventoryInterval
         + "]";
   }
 

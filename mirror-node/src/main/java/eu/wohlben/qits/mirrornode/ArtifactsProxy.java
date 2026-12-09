@@ -245,9 +245,7 @@ final class ArtifactsProxy {
     }
     boolean head = method == HttpMethod.HEAD;
     if (ArtifactPaths.classify(path, query != null) == ArtifactPaths.Kind.CACHE) {
-      Optional<ArtifactStore.Hit> hit = store.hit(part, path);
-      if (hit.isPresent()) {
-        serve(request, hit.get());
+      if (serveCached(request, part, path)) {
         return;
       }
       if (!head) {
@@ -329,10 +327,30 @@ final class ArtifactsProxy {
     return null;
   }
 
-  /** A cached file: its stored type, its size, and on GET its bytes from disk. */
-  private void serve(HttpServerRequest request, ArtifactStore.Hit hit) {
+  /**
+   * Serves {@code path} of {@code part} from disk when it is there, false when it is not. The file
+   * is pinned from before it is looked up until it is sent, so the inventory sync (qits-3020) never
+   * deletes it under a request.
+   */
+  private boolean serveCached(HttpServerRequest request, String part, String path) {
+    store.pin(part, path);
+    Optional<ArtifactStore.Hit> hit = store.hit(part, path);
+    if (hit.isEmpty()) {
+      store.unpin(part, path);
+      return false;
+    }
+    serve(request, hit.get(), () -> store.unpin(part, path));
+    return true;
+  }
+
+  /**
+   * A cached file: its stored type, its size, and on GET its bytes from disk; {@code sent} runs
+   * once the answer is done with the file.
+   */
+  private void serve(HttpServerRequest request, ArtifactStore.Hit hit, Runnable sent) {
     HttpServerResponse response = request.response();
     if (response.closed()) {
+      sent.run();
       return;
     }
     response
@@ -341,9 +359,11 @@ final class ArtifactsProxy {
             "Content-Type", hit.contentType() == null ? "application/octet-stream" : hit.contentType());
     if (request.method() == HttpMethod.HEAD) {
       response.putHeader("Content-Length", Long.toString(hit.size())).end();
+      sent.run();
     } else {
       response
           .sendFile(hit.file().toString())
+          .onComplete(done -> sent.run())
           .onFailure(
               e -> {
                 if (!response.headWritten()) {
@@ -383,10 +403,7 @@ final class ArtifactsProxy {
                   Outcome result = error != null ? new Failed(error.toString()) : outcome;
                   switch (result) {
                     case Stored stored -> {
-                      Optional<ArtifactStore.Hit> hit = store.hit(part, path);
-                      if (hit.isPresent()) {
-                        serve(request, hit.get());
-                      } else {
+                      if (!serveCached(request, part, path)) {
                         plain(request, 502, "the cached file vanished; try again\n");
                       }
                     }
@@ -419,7 +436,17 @@ final class ArtifactsProxy {
 
   private record Failed(String why) implements Outcome {}
 
+  /** The download, pinned for its whole length: a file being filled is never removed (qits-3020). */
   private Outcome download(String part, String path, URI upstream) {
+    store.pin(part, path);
+    try {
+      return fill(part, path, upstream);
+    } finally {
+      store.unpin(part, path);
+    }
+  }
+
+  private Outcome fill(String part, String path, URI upstream) {
     if (store.hit(part, path).isPresent()) {
       return new Stored();
     }

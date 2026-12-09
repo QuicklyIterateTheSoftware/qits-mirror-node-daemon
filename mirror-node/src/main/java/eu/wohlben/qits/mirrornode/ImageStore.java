@@ -41,6 +41,10 @@ import org.jboss.logging.Logger;
  * so two reads in one millisecond still keep theirs. A digest being served ({@link #pin}) or filled
  * is never evicted — deleting an open file is harmless on Linux, but the next request would miss
  * for no reason, and a serve that pinned before checking must find what it checked.
+ *
+ * <p><b>The inventory sync removes what neither upstream holds any more</b> (qits-3020, {@link
+ * #remove}), under the same rule: never a pinned or filling digest, and never one whose file was
+ * put in place or read at or after the moment the inventory reads began.
  */
 final class ImageStore {
 
@@ -261,6 +265,63 @@ final class ImageStore {
     }
   }
 
+  /** What {@link #remove} did. */
+  enum Removal {
+    /** The file and its media type are gone. */
+    DELETED,
+    /** Being served or filled right now: kept. */
+    BUSY,
+    /** Put in place or read at or after the cut-off: kept. */
+    YOUNG,
+    /** Not held (any more). */
+    GONE,
+    /** The file could not be deleted: kept, and logged. */
+    FAILED
+  }
+
+  /** Every digest's hex held right now. */
+  List<String> heldDigests() {
+    synchronized (lock) {
+      return new ArrayList<>(index.keySet());
+    }
+  }
+
+  /**
+   * Deletes {@code hex} unless it is pinned, being filled, or its file's mtime — the moment it was
+   * put in place, moved forward by every {@link #read} — is at or after {@code writtenBefore} (epoch
+   * millis). Under the lock, as eviction deletes: a request that pins after this finds it whole or
+   * not at all.
+   */
+  Removal remove(String hex, long writtenBefore) {
+    synchronized (lock) {
+      Entry entry = index.get(hex);
+      if (entry == null) {
+        return Removal.GONE;
+      }
+      if (pins.containsKey(hex) || fills.containsKey(hex)) {
+        return Removal.BUSY;
+      }
+      Path file = blobs.resolve(hex);
+      try {
+        if (Files.getLastModifiedTime(file).toMillis() >= writtenBefore) {
+          return Removal.YOUNG;
+        }
+        Files.deleteIfExists(file);
+        Files.deleteIfExists(blobs.resolve(hex + TYPE_SUFFIX));
+      } catch (java.nio.file.NoSuchFileException gone) {
+        index.remove(hex);
+        total -= entry.size;
+        return Removal.GONE;
+      } catch (IOException e) {
+        LOG.warnf("the image cache could not remove sha256:%s: %s", hex, e.getMessage());
+        return Removal.FAILED;
+      }
+      index.remove(hex);
+      total -= entry.size;
+      return Removal.DELETED;
+    }
+  }
+
   /** Evicts least-recently-read entries, never a pinned or filling one, until under the cap. */
   void evict() {
     List<String> victims = new ArrayList<>();
@@ -323,6 +384,8 @@ final class ImageStore {
           Files.writeString(type, mediaType, StandardCharsets.UTF_8);
           size += Files.size(type);
         }
+        // The moment it is put in place: what the inventory sync's cut-off reads (qits-3020).
+        Files.setLastModifiedTime(temp, FileTime.fromMillis(System.currentTimeMillis()));
         Files.move(temp, blobs.resolve(hex), StandardCopyOption.ATOMIC_MOVE);
         synchronized (lock) {
           Entry previous = index.put(hex, new Entry(size, ++clock));

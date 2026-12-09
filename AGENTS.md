@@ -48,6 +48,10 @@ make (environment, port, a data directory) ends the process.
 - **Only a whole listing removes a mirror** (qits-3020). `Catalog.removable` answers per project:
   a skipped row makes its listing partial, and a partial or failed listing removes nothing.
   Removals go through `SyncQueue`, keyed by the mirror's directory, never around it.
+- **Only a complete inventory deletes a cached file or image** (qits-3020, `InventorySync`). Every
+  page read to its end, or nothing is deleted for that part; never an entry put in place after the
+  read began, never one pinned for a serve or a fill (`ArtifactStore.pin`, `ImageStore.pin`). The
+  `mirror/` part is never inventoried.
 - **A mirror is held only once finished.** Clones land in `.<name>.git.clone` and are renamed into
   place; `MirrorStore.held` is `HEAD` existing at the final path. Never serve or fetch into a
   partial clone.

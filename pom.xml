@@ -42,6 +42,12 @@
              provider state. Exact pins; qits-maintenance bumps them. -->
         <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
         <qits.githost-golden-masters.version>2026.1209.211932</qits.githost-golden-masters.version>
+        <!-- The inventory sync's two upstreams (qits-3020): qits-artifacts-goservice's recordings
+             (its index names the application qits-artifacts; it verifies the pacts of the provider
+             qits-artifacts-service) and qits-mirror's. The first versions recording the inventory
+             operations. -->
+        <qits.artifacts-goservice-golden-masters.version>2026.1209.215604</qits.artifacts-goservice-golden-masters.version>
+        <qits.mirror-golden-masters.version>2026.1209.211010</qits.mirror-golden-masters.version>
 
         <!-- Where the platform publishes it. Overridden by CI (-Dqits.maven.repository.url); the
              default below is the public host. -->
@@ -68,6 +74,16 @@
                 <groupId>eu.wohlben.qits</groupId>
                 <artifactId>qits-githost-golden-masters</artifactId>
                 <version>${qits.githost-golden-masters.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-artifacts-goservice-golden-masters</artifactId>
+                <version>${qits.artifacts-goservice-golden-masters.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-mirror-golden-masters</artifactId>
+                <version>${qits.mirror-golden-masters.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

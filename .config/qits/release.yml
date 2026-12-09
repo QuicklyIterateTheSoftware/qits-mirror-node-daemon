@@ -25,16 +25,20 @@ artifacts:
   # where `makeBom` writes it — and checks on the last step that it reached the store.
   - { type: maven, name: "eu.wohlben.qits:qits-mirror-node-image", path: mirror-node-image, sbom: mirror-node-image/target/sbom.json }
 
-# THE CONSUMER PACT this daemon writes, flat in `pacts/`: qits-githost-goservice, a project's
-# repositories (mirror-node/src/test/.../GithostPactTest, qits-3387). The platform packs it as
-# eu.wohlben.qits:qits-mirror-node-daemon-pacts-qits-githost-goservice and publishes it only when it
-# changed. The mirror's other calls (qits-idp's token endpoint, qits-projects' project listing and
-# qits-events' stream) are not pacted yet. It serves no HTTP API any qits component calls, so it
-# records no golden masters.
+# THE CONSUMER PACTS this daemon writes, flat in `pacts/`: qits-githost-goservice, a project's
+# repositories (mirror-node/src/test/.../GithostPactTest, qits-3387); and the inventory sync's reads
+# (InventoryPactTest, qits-3020) — qits-artifacts-service, the provider name qits-artifacts-goservice
+# verifies under, for the files and digests inventories, and qits-mirror-service for its digests.
+# The platform packs each as eu.wohlben.qits:qits-mirror-node-daemon-pacts-<provider> and publishes
+# it only when it changed. The mirror's other calls (qits-idp's token endpoint, qits-projects'
+# project listing and qits-events' stream) are not pacted yet. It serves no HTTP API any qits
+# component calls, so it records no golden masters.
 contracts:
   application: qits-mirror-node-daemon
   pacts:
     qits-githost-goservice: { packages: [maven] }
+    qits-artifacts-service: { packages: [maven] }
+    qits-mirror-service: { packages: [maven] }
 
 # AN IMAGE AND A PIN JAR FROM A DAEMON TREE, WHICH NO ARCHETYPE PUBLISHES — qits-system-runner-
 # daemon's shape: `daemon` names the family (the repository is a daemon, a static musl binary), and

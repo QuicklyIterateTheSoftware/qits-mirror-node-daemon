@@ -1,0 +1,97 @@
+{
+  "consumer": {
+    "name": "qits-mirror-node-daemon"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-mirror-service",
+            "operationId": "listInventoryDigests"
+          },
+          "qits-trigger": {
+            "app": "qits-mirror-node-daemon",
+            "call": "InventorySync: at start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL",
+            "kind": "call"
+          }
+        }
+      },
+      "description": "InventorySync: at start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL: listInventoryDigests",
+      "key": "45b9f831",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a mirror holding one cached image",
+          "params": {
+            "repository": "hub"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/mirror/api/inventory/digests"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "digests": [
+              "sha256:1683fca7cb121083498c5f592aae763e75c8942d503c26caf6961e0db1e99d3b"
+            ],
+            "next": null
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.digests": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.digests[*]": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    },
+    "plugins": []
+  },
+  "provider": {
+    "name": "qits-mirror-service"
+  }
+}

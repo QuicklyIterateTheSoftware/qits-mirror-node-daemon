@@ -126,11 +126,13 @@ public class Main {
               MirrorNode.LISTING_RETRY);
     }
     ArtifactsProxy artifacts = null;
+    ArtifactStore artifactStore = null;
     if (settings.artifacts()) {
+      artifactStore = new ArtifactStore(settings.artifactsDir());
       artifacts =
           new ArtifactsProxy(
               vertx,
-              new ArtifactStore(settings.artifactsDir()),
+              artifactStore,
               settings.registryUrl(),
               settings.mirrorUrl(),
               settings.goModulePrefix(),
@@ -213,6 +215,21 @@ public class Main {
           settings.imageMirrorUrl());
     }
 
+    // The inventory sync (qits-3020): what the platform GC removed leaves the registry part and the
+    // image cache, at start — a node that was offline catches up here — and on the interval.
+    InventorySync inventory = null;
+    if (settings.artifacts() || settings.images()) {
+      inventory =
+          new InventorySync(
+              new Inventory(http, bearer, Inventory.TIMEOUT),
+              artifactStore,
+              settings.registryUrl(),
+              imageStore,
+              settings.imageMirrorUrl(),
+              System::currentTimeMillis);
+      inventory.start(settings.inventoryInterval());
+    }
+
     EventFollower follower = null;
     Thread stream = null;
     if (gitNode != null) {
@@ -230,6 +247,9 @@ public class Main {
     }
     if (waitForExit) {
       Quarkus.waitForExit();
+    }
+    if (inventory != null) {
+      inventory.stop();
     }
     if (follower != null) {
       follower.stop();
