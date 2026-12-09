@@ -41,10 +41,10 @@ class SyncQueueTest {
     }
     release.countDown();
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (queue.busy(REPO.repoId()) && System.nanoTime() < deadline) {
+    while (queue.busy(REPO) && System.nanoTime() < deadline) {
       Thread.sleep(10);
     }
-    assertFalse(queue.busy(REPO.repoId()));
+    assertFalse(queue.busy(REPO));
     assertEquals(2, runs.get(), "one in flight, one pending, the burst folded into it");
     assertEquals(1, maxConcurrent.get(), "never two syncs of one repository at once");
     pool.shutdownNow();

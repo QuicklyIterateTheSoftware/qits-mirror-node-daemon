@@ -179,6 +179,68 @@ final class MirrorStore {
         "GIT_CONFIG_VALUE_0", "Authorization: Bearer " + token);
   }
 
+  /**
+   * Every finished-or-not mirror directory on disk, {@code <projectId>/<name>.git}, as the two
+   * segments it was made from. Hidden entries (an unfinished clone) are the sweep's, and anything
+   * that is not one plain segment was never made by this store, so neither is answered.
+   */
+  List<Repo> onDisk() {
+    List<Repo> found = new java.util.ArrayList<>();
+    if (!Files.isDirectory(dataDir)) {
+      return found;
+    }
+    try (DirectoryStream<Path> projects = Files.newDirectoryStream(dataDir, Files::isDirectory)) {
+      for (Path project : projects) {
+        String projectId = project.getFileName().toString();
+        if (!Repo.segment(projectId)) {
+          continue;
+        }
+        try (DirectoryStream<Path> mirrors =
+            Files.newDirectoryStream(project, p -> Files.isDirectory(p))) {
+          for (Path mirror : mirrors) {
+            String dir = mirror.getFileName().toString();
+            if (!dir.endsWith(".git")) {
+              continue;
+            }
+            String name = dir.substring(0, dir.length() - 4);
+            if (Repo.segment(name) && !name.endsWith(".git")) {
+              found.add(new Repo("on-disk:" + projectId + "/" + name, projectId, name));
+            }
+          }
+        }
+      }
+    } catch (IOException e) {
+      LOG.warnf("could not list the mirrors under %s: %s", dataDir, e.getMessage());
+    }
+    return found;
+  }
+
+  /**
+   * Removes the mirror of a repository the listing no longer names, and its project's directory
+   * when that leaves it empty. The caller serializes it with the repository's syncs ({@link
+   * SyncQueue}), so no clone or fetch is writing it meanwhile.
+   */
+  void remove(Repo repo) {
+    Path mirror = path(repo);
+    try {
+      deleteTree(mirror);
+    } catch (IOException e) {
+      LOG.warnf("could not remove the mirror of %s: %s", repo.label(), e.getMessage());
+      return;
+    }
+    LOG.infof(
+        "removed the mirror of project %s repository %s, which the listing no longer names",
+        repo.projectId(), repo.name());
+    try {
+      Files.deleteIfExists(mirror.getParent());
+    } catch (java.nio.file.DirectoryNotEmptyException stillHolds) {
+      // The project still has other mirrors, or a clone under way.
+    } catch (IOException e) {
+      LOG.warnf(
+          "could not remove the empty project directory %s: %s", repo.projectId(), e.getMessage());
+    }
+  }
+
   /** Removes the clones a previous process left unfinished. */
   void sweep() {
     if (!Files.isDirectory(dataDir)) {

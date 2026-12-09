@@ -17,6 +17,13 @@ import java.util.Optional;
  * into its event ({@code PostReceiveEvents.Address}). Both resolve to the one directory, under the
  * id.
  *
+ * <p><b>Whole or not, per project and overall</b> (qits-3020). A repository deleted on githost drops
+ * out of the listing and githost sends no event for it, so the listing is the only signal that a
+ * mirror on disk is no longer wanted. A mirror is removable only where the listing says so in full:
+ * its project's repository listing was read with no row skipped, or the projects listing was read
+ * with no row skipped and does not name its project at all. A row skipped as odd might have been the
+ * very repository on disk, so it makes that listing partial, and a partial listing removes nothing.
+ *
  * <p>Immutable: {@link MirrorNode} swaps a whole new one in when the listing is read again.
  */
 final class Catalog {
@@ -26,13 +33,34 @@ final class Catalog {
   private final Map<String, Repo> byId = new LinkedHashMap<>();
   private final Map<String, Repo> byAddress = new HashMap<>();
   private final Map<String, String> projectIdBySlug;
+  private final Map<String, Boolean> projectsWhole;
+  private final boolean listingWhole;
 
   /**
+   * A catalog that removes nothing: no project, and not the projects listing, is known whole.
+   *
    * @param repos every repository, in listing order
    * @param projectIdBySlug each project's slug to its id
    */
   Catalog(List<Repo> repos, Map<String, String> projectIdBySlug) {
+    this(repos, projectIdBySlug, Map.of(), false);
+  }
+
+  /**
+   * @param repos every repository, in listing order
+   * @param projectIdBySlug each project's slug to its id
+   * @param projectsWhole every project the projects listing named, by id, to whether its repository
+   *     listing was read with no row skipped
+   * @param listingWhole whether the projects listing itself was read with no row skipped
+   */
+  Catalog(
+      List<Repo> repos,
+      Map<String, String> projectIdBySlug,
+      Map<String, Boolean> projectsWhole,
+      boolean listingWhole) {
     this.projectIdBySlug = Map.copyOf(projectIdBySlug);
+    this.projectsWhole = Map.copyOf(projectsWhole);
+    this.listingWhole = listingWhole;
     for (Repo repo : repos) {
       byId.put(repo.repoId(), repo);
       byAddress.put(repo.projectId() + "/" + repo.name(), repo);
@@ -78,5 +106,18 @@ final class Catalog {
    */
   Optional<Repo> resolve(RepoEvent event) {
     return byId(event.repoId()).or(() -> byAddress(event.projectId(), event.repoName()));
+  }
+
+  /**
+   * Whether the mirror {@code <projectId>/<name>.git} on disk may be removed: the listing does not
+   * name it, and says so in full — its project's repository listing is whole, or the whole projects
+   * listing does not name its project.
+   */
+  boolean removable(String projectId, String name) {
+    if (byAddress.containsKey(projectId + "/" + name)) {
+      return false;
+    }
+    Boolean projectWhole = projectsWhole.get(projectId);
+    return projectWhole == null ? listingWhole : projectWhole;
   }
 }

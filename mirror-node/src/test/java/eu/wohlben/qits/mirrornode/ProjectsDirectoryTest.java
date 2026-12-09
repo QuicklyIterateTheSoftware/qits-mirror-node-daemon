@@ -1,6 +1,7 @@
 package eu.wohlben.qits.mirrornode;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -167,7 +168,37 @@ class ProjectsDirectoryTest {
             + row("r-4", PROJECT, "bare.git") + ","
             + row("r-5", PROJECT, "kept") + "]}");
 
-    assertEquals(List.of(new Repo("r-5", PROJECT, "kept")), directory().list().all());
+    Catalog catalog = directory().list();
+    assertEquals(List.of(new Repo("r-5", PROJECT, "kept")), catalog.all());
+    assertFalse(
+        catalog.removable(PROJECT, "no-id"),
+        "a skipped row makes its project's listing partial, so nothing of it is removed");
+  }
+
+  @Test
+  void aWholeListingMarksWhatItNoLongerNamesRemovable() throws Exception {
+    oneProject();
+    answer(repositoriesPath(PROJECT), 200, "{\"entries\":[" + row("r-1", PROJECT, "kept") + "]}");
+
+    Catalog catalog = directory().list();
+
+    assertFalse(catalog.removable(PROJECT, "kept"));
+    assertTrue(catalog.removable(PROJECT, "deleted"));
+    assertTrue(catalog.removable(OTHER, "anything"), "a project the whole listing does not name");
+  }
+
+  @Test
+  void aSkippedProjectRowKeepsEveryProjectTheListingDoesNotName() throws Exception {
+    answer(
+        "/projects/api/projects",
+        200,
+        "{\"entries\":[" + project("a/b", "odd") + "," + project(PROJECT, "contract") + "]}");
+    answer(repositoriesPath(PROJECT), 200, "{\"entries\":[]}");
+
+    Catalog catalog = directory().list();
+
+    assertTrue(catalog.removable(PROJECT, "deleted"));
+    assertFalse(catalog.removable(OTHER, "anything"));
   }
 
   @Test

@@ -27,6 +27,13 @@ import org.jboss.logging.Logger;
  *       repository not held yet is cloned — a repository created since the last reading.
  * </ul>
  *
+ * <p><b>A repository deleted on githost is removed on the next whole listing</b> (qits-3020). githost
+ * sends no event for a deletion, and a node may be offline when it happens, so the listing it
+ * reads anyway is the signal: after every reading, each mirror on disk the listing does not name is
+ * removed — but only where {@link Catalog#removable} says the listing was read in full, and through
+ * {@link SyncQueue}, so the removal waits for a clone or fetch of that mirror that is running. A
+ * listing that fails removes nothing: it is read again until it answers whole.
+ *
  * <p><b>Ready means "whole and current"</b>: every repository of the first full listing is held,
  * <em>and</em> the stream is connected. A mirror missing one repository answers 404 for it, and a
  * workspace on this node clones every repository through it — so an incomplete mirror stays
@@ -92,7 +99,7 @@ final class MirrorNode implements EventFollower.Listener {
     this.timers =
         Executors.newSingleThreadScheduledExecutor(
             r -> Thread.ofPlatform().daemon().name("qits-mirror-node-timers").unstarted(r));
-    this.queue = new SyncQueue(syncs, this::syncOne);
+    this.queue = new SyncQueue(syncs, this::syncOne, this::removeOne);
   }
 
   /** The start: unfinished clones swept, the listing read, every repository synced. */
@@ -199,6 +206,7 @@ final class MirrorNode implements EventFollower.Listener {
         LOG.infof(
             "the listing names %d repositories; %d %s",
             fresh.size(), asked, all ? "to sync" : "not held yet, to clone");
+        removeUnlisted(fresh);
         checkInitialSync();
       } catch (InterruptedException interrupted) {
         Thread.currentThread().interrupt();
@@ -234,8 +242,38 @@ final class MirrorNode implements EventFollower.Listener {
     }
   }
 
+  /** Asks for the removal of every mirror on disk this whole listing no longer names. */
+  private void removeUnlisted(Catalog fresh) {
+    for (Repo mirror : store.onDisk()) {
+      if (fresh.removable(mirror.projectId(), mirror.name())) {
+        queue.remove(mirror);
+      }
+    }
+  }
+
+  /**
+   * One removal, on a sync thread, after any job of that mirror ended. Asked again of the newest
+   * listing, because one read since may name the repository again.
+   */
+  private void removeOne(Repo mirror) {
+    Catalog known = catalog;
+    if (known != null && known.removable(mirror.projectId(), mirror.name())) {
+      store.remove(mirror);
+    }
+  }
+
   /** One repository's sync, on a sync thread; a failed clone is retried with a backoff. */
   private void syncOne(Repo repo) throws InterruptedException {
+    Catalog known = catalog;
+    if (known != null
+        && !known
+            .byId(repo.repoId())
+            .map(Repo::relativePath)
+            .equals(Optional.of(repo.relativePath()))) {
+      // Asked of an older listing: the repository is gone or renamed since, and a sync now would
+      // only clone back what a removal just dropped.
+      return;
+    }
     try {
       store.sync(repo);
       retryAfter.remove(repo.repoId());

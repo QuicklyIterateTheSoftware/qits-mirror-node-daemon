@@ -45,6 +45,9 @@ make (environment, port, a data directory) ends the process.
 - **One git process per mirror.** `SyncQueue` keeps one sync in flight per repository and folds every
   request made meanwhile into one more. Two repositories sync side by side, at most
   `…_SYNC_PARALLELISM` (2).
+- **Only a whole listing removes a mirror** (qits-3020). `Catalog.removable` answers per project:
+  a skipped row makes its listing partial, and a partial or failed listing removes nothing.
+  Removals go through `SyncQueue`, keyed by the mirror's directory, never around it.
 - **A mirror is held only once finished.** Clones land in `.<name>.git.clone` and are renamed into
   place; `MirrorStore.held` is `HEAD` existing at the final path. Never serve or fetch into a
   partial clone.

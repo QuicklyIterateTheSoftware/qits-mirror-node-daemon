@@ -106,6 +106,13 @@ keeps on the node.
   `repoId` (`projectId`/`repoName` are null for a push to the id-addressed URL); a repository the
   listing does not name re-reads the listing and clones what is new. **The stream never replays**, so
   every (re)connect re-reads the listing and fetches every repository.
+- **Deleted repositories are removed** (qits-3020). githost sends no event for a deleted repository,
+  so after every listing the node removes each `<projectId>/<name>.git` the listing no longer names,
+  and a project directory left empty — but only where the listing was whole: a project whose
+  repository listing skipped a row keeps everything, and a project the projects listing does not
+  name is removed only when that listing skipped no row. A failed listing removes nothing (it is
+  read again until it answers). The removal is queued in the repository's own slot, so it waits for
+  a running clone or fetch of it. Each removal is logged at INFO with project and repository.
 - **The bearer.** `client_credentials` at `tokenUrl` with `client_secret_post` and `audience=qits-platform`
   (qits-runner-toolkit's `Bearer`), held in memory and minted again a minute before expiry. git gets it
   only as `http.<githostUrl>/.extraHeader` through `GIT_CONFIG_COUNT` in its environment — never in an
