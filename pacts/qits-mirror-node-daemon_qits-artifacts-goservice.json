@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "listInventoryDigests"
           },
           "qits-trigger": {
@@ -38,7 +38,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "listInventoryDigests"
           },
           "qits-trigger": {
@@ -116,7 +116,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "listInventoryFiles"
           },
           "qits-trigger": {
@@ -147,7 +147,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "listInventoryFiles"
           },
           "qits-trigger": {
@@ -229,6 +229,6 @@
     "plugins": []
   },
   "provider": {
-    "name": "qits-artifacts-service"
+    "name": "qits-artifacts-goservice"
   }
 }

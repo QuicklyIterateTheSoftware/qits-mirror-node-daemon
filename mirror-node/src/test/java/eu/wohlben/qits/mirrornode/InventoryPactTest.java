@@ -32,10 +32,10 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * and reads a 503 from qits-artifacts — its answer while its store is still copied from the Java
  * service — as an incomplete inventory, deleting nothing. qits-artifacts' rows are pacted with the
- * provider {@code qits-artifacts-service}, the name qits-artifacts-goservice verifies under; its
- * recordings are qits-artifacts-goservice's golden masters, whose index names the application
- * {@code qits-artifacts}. The pacts are {@code pacts/qits-mirror-node-daemon_qits-artifacts-service.json}
- * and {@code pacts/qits-mirror-node-daemon_qits-mirror-service.json}.
+ * provider {@code qits-artifacts-goservice}; its recordings are qits-artifacts-goservice's golden
+ * masters, whose index names the application {@code qits-artifacts}. The pacts are {@code
+ * pacts/qits-mirror-node-daemon_qits-artifacts-goservice.json} and {@code
+ * pacts/qits-mirror-node-daemon_qits-mirror-service.json}.
  *
  * <p>{@code anyLength}: how many entries an inventory holds is no contract either side means to
  * hold. The first page is asked with no query, so the recorded request is exactly what is sent.
@@ -44,7 +44,7 @@ class InventoryPactTest {
 
   static final String CONSUMER = "qits-mirror-node-daemon";
 
-  static final GoldenMasters ARTIFACTS = GoldenMasters.of("qits-artifacts-service", "qits-artifacts");
+  static final GoldenMasters ARTIFACTS = GoldenMasters.of("qits-artifacts-goservice", "qits-artifacts");
 
   static final GoldenMasters MIRROR = GoldenMasters.of("qits-mirror-service", "qits-mirror");
 

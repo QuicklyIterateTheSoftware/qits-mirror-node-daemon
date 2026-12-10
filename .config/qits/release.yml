@@ -27,8 +27,8 @@ artifacts:
 
 # THE CONSUMER PACTS this daemon writes, flat in `pacts/`: qits-githost-goservice, a project's
 # repositories (mirror-node/src/test/.../GithostPactTest, qits-3387); and the inventory sync's reads
-# (InventoryPactTest, qits-3020) — qits-artifacts-service, the provider name qits-artifacts-goservice
-# verifies under, for the files and digests inventories, and qits-mirror-service for its digests.
+# (InventoryPactTest, qits-3020) — qits-artifacts-goservice for the files and digests inventories,
+# and qits-mirror-service for its digests.
 # The platform packs each as eu.wohlben.qits:qits-mirror-node-daemon-pacts-<provider> and publishes
 # it only when it changed. The mirror's other calls (qits-idp's token endpoint, qits-projects'
 # project listing and qits-events' stream) are not pacted yet. It serves no HTTP API any qits
@@ -37,7 +37,7 @@ contracts:
   application: qits-mirror-node-daemon
   pacts:
     qits-githost-goservice: { packages: [maven] }
-    qits-artifacts-service: { packages: [maven] }
+    qits-artifacts-goservice: { packages: [maven] }
     qits-mirror-service: { packages: [maven] }
 
 # AN IMAGE AND A PIN JAR FROM A DAEMON TREE, WHICH NO ARCHETYPE PUBLISHES — qits-system-runner-
