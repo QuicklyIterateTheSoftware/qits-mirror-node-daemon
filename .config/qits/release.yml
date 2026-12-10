@@ -98,12 +98,17 @@ release-request:
       # release phases of one tree land on the same tag, so the native compile stays a cache hit.
       builder_tag=$( { cat docker/Dockerfile.musl-builder; printf '%s\n%s\n' "$musl_url" "$zlib_url"; } | sha256sum | cut -c1-16 )
       builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25-$builder_tag"
+      # THE TOOLCHAIN REUSES ITS PUBLISHED LAYERS (qits-3560). The builder has no local cache, so
+      # every push of this tag stored the whole toolchain again under new digests. The cache now
+      # travels inline with the pushed image and is read back from the same tag; a missing tag only
+      # means a full build.
       buildctl build --frontend dockerfile.v0 \
         --local context=docker --local dockerfile=docker \
         --opt filename=Dockerfile.musl-builder \
         --opt build-arg:MUSL_URL="$musl_url" \
         --opt build-arg:ZLIB_URL="$zlib_url" \
         $tarball_auth \
+        --import-cache "type=registry,ref=$builder" --export-cache type=inline \
         --output "type=image,name=$builder,push=true"
       # THE SAME BUILD STAGE AS THE RELEASE SLOT'S IMAGE — the build args byte-identical, so the
       # native compile is one cache entry for both — exported as the bare file: `target=binary`
@@ -166,17 +171,40 @@ release:
       # so BUILDER_IMAGE is the same string and the native compile below is a cache hit.
       builder_tag=$( { cat docker/Dockerfile.musl-builder; printf '%s\n%s\n' "$musl_url" "$zlib_url"; } | sha256sum | cut -c1-16 )
       builder="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/graalvmce-musl-builder:jdk-25-$builder_tag"
+      # The toolchain reuses its published layers, as in the release-request slot (qits-3560).
       buildctl build --frontend dockerfile.v0 \
         --local context=docker --local dockerfile=docker \
         --opt filename=Dockerfile.musl-builder \
         --opt build-arg:MUSL_URL="$musl_url" \
         --opt build-arg:ZLIB_URL="$zlib_url" \
         $tarball_auth \
+        --import-cache "type=registry,ref=$builder" --export-cache type=inline \
         --output "type=image,name=$builder,push=true"
       # THE QA PIPELINE'S BUILD STAGE, BYTE FOR BYTE but for the target and the output:
       # `push=true` IS THE PUBLISH.
       ref="registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/qits-mirror-node:$QITS_VERSION"
       echo "releasing $ref"
+      # THE PREVIOUS RELEASE'S LAYERS (qits-3560). The builder has no local cache, so every step got
+      # a new layer digest even where nothing changed, and the registry stored the image again.
+      # `--export-cache type=inline` writes the cache into the pushed image; `import_cache` prints
+      # the `--import-cache` of the newest calver tag, the previous release (the GC always keeps it).
+      # The run's bearer reads the tag list. Any failure only means a full build, never a failed one.
+      import_cache() {
+        # The header goes in on stdin (`-H @-`), so the token is on no command line.
+        _tag=$(printf 'Authorization: Bearer %s\n' "${QITS_TOKEN:-}" |
+          curl -fsS --max-time 30 -H @- \
+            "https://registry.qits.$qits_domain/v2/$QITS_IMAGE_REPOSITORY/$1/tags/list" |
+          jq -r '.tags[]?' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
+          sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1) || _tag=''
+        if [ -n "$_tag" ]; then
+          echo "layer cache: reusing $1:$_tag" >&2
+          echo "--import-cache type=registry,ref=registry.qits.$qits_domain/$QITS_IMAGE_REPOSITORY/$1:$_tag"
+        else
+          echo "layer cache: no earlier release of $1 found, building without it" >&2
+        fi
+      }
+      cache=$(import_cache qits-mirror-node)
+      # shellcheck disable=SC2086 # $cache is zero or two words on purpose
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt target=image \
@@ -184,11 +212,13 @@ release:
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
+        $cache --export-cache type=inline \
         --output "type=image,name=$ref,push=true"
       # THE DOCUMENT COMES OUT OF THE SAME BUILD AS THE IMAGE — the reactor exists only in there.
-      # Build args byte-identical to the push above, so every layer is a cache hit.
+      # Build args and cache identical to the push above, so every layer is a cache hit.
       #
       # GENERATED, NEVER SUBMITTED — the postlude PUTs it for the artifact that declares it.
+      # shellcheck disable=SC2086
       buildctl build --frontend dockerfile.v0 \
         --local context=. --local dockerfile=docker \
         --opt target=sbom \
@@ -196,7 +226,7 @@ release:
         --opt build-arg:QITS_DOMAIN="$qits_domain" \
         --secret id=qits-client-id,src=/tmp/qits-client-id \
         --secret id=qits-client-secret,src=/tmp/qits-client-secret \
-        --output type=local,dest=out
+        $cache --output type=local,dest=out
 
   - image: qits/build-images/maven-base:latest
     timeout-seconds: 1800
