@@ -41,6 +41,9 @@ import java.util.function.Function;
  *     other module is answered 404 by the node. Optional and never derived from a host name: null
  *     when unset or artifacts is off, and every lookup is then forwarded
  * @param artifactsDir where cached package files live, {@code <artifactsDir>/registry|mirror/<path>}
+ * @param artifactsMirrorMaxBytes the artifacts part's {@code mirror/} cap ({@code
+ *     QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES}, qits-3672): over it the least-recently-read
+ *     third-party files are evicted down to 90 % of it
  * @param imageMirrorUrl qits-mirror's origin for images, {@code https://mirror.qits.<d>}, behind
  *     {@code /v2/m/<slug>/}; null when images is off. Its own variable rather than {@code MIRROR_URL}:
  *     the runner's images contract names it, and each part stays switchable alone
@@ -78,6 +81,7 @@ public record MirrorNodeSettings(
     String mirrorUrl,
     String goModulePrefix,
     Path artifactsDir,
+    long artifactsMirrorMaxBytes,
     String imageMirrorUrl,
     Path imagesDir,
     long imagesMaxBytes,
@@ -106,6 +110,7 @@ public record MirrorNodeSettings(
   public static final String MIRROR_URL = PREFIX + "MIRROR_URL";
   public static final String ARTIFACTS_DIR = PREFIX + "ARTIFACTS_DIR";
   public static final String GO_MODULE_PREFIX = PREFIX + "GO_MODULE_PREFIX";
+  public static final String ARTIFACTS_MIRROR_MAX_BYTES = PREFIX + "ARTIFACTS_MIRROR_MAX_BYTES";
   public static final String IMAGES = PREFIX + "IMAGES";
   public static final String IMAGE_MIRROR_URL = PREFIX + "IMAGE_MIRROR_URL";
   public static final String IMAGES_DIR = PREFIX + "IMAGES_DIR";
@@ -125,6 +130,14 @@ public record MirrorNodeSettings(
   /** Where the runner mounts {@code qits-system-runner-mirror-artifacts-<id8>}. */
   public static final String DEFAULT_ARTIFACTS_DIR = "/var/lib/qits-mirror-node-artifacts";
   public static final String DEFAULT_BIND_ADDRESS = "0.0.0.0";
+
+  /**
+   * 20 GiB, as the image cache: Maven Central, npmjs and the Go proxy as the platform's builds use
+   * them fit in a fraction of it, and a node's disk is shared by the lease workspaces, buildkitd's
+   * store and the image cache besides — an uncapped third-party part was the one cache on the node
+   * that only grew (qits-3672).
+   */
+  public static final long DEFAULT_ARTIFACTS_MIRROR_MAX_BYTES = 20L * 1024 * 1024 * 1024;
   public static final int DEFAULT_PORT = 8080;
 
   /** Where the runner mounts {@code qits-system-runner-mirror-images-<id8>}. */
@@ -204,6 +217,7 @@ public record MirrorNodeSettings(
         artifacts ? url(MIRROR_URL, mirrorUrl) : null,
         goModulePrefix,
         Path.of(artifactsDir == null ? DEFAULT_ARTIFACTS_DIR : artifactsDir),
+        positiveLong(env, ARTIFACTS_MIRROR_MAX_BYTES, DEFAULT_ARTIFACTS_MIRROR_MAX_BYTES),
         images ? url(IMAGE_MIRROR_URL, imageMirrorUrl) : null,
         Path.of(imagesDir == null ? DEFAULT_IMAGES_DIR : imagesDir),
         positiveLong(env, IMAGES_MAX_BYTES, DEFAULT_IMAGES_MAX_BYTES),
@@ -414,6 +428,8 @@ public record MirrorNodeSettings(
         + goModulePrefix
         + ", artifactsDir="
         + artifactsDir
+        + ", artifactsMirrorMaxBytes="
+        + artifactsMirrorMaxBytes
         + ", imageMirrorUrl="
         + imageMirrorUrl
         + ", imagesDir="

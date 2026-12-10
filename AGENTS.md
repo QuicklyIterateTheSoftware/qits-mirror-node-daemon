@@ -64,6 +64,10 @@ make (environment, port, a data directory) ends the process.
   never metadata, a `-SNAPSHOT` file, a packument, `@v/list`/`@latest`/sumdb, a query, or a non-200.
   When in doubt, forward: a missed cache costs a round trip, a wrong one a wrong build. A cached file
   appears only by atomic rename; one download per path. The lease's `Authorization` is never read.
+- **The `mirror/` part is capped by last read, locally** (qits-3672, `ArtifactStore.trimMirror`):
+  over `…_ARTIFACTS_MIRROR_MAX_BYTES` the oldest-mtime files go first, down to 90 %, never a pinned
+  one. A hit moves a `mirror/` file's mtime (`ArtifactStore.read`); never a `registry/` file's,
+  whose mtime is the inventory sync's put-in-place cut-off.
 - **Every name from the network is checked as one path segment** (`Repo.SEGMENT`) before it becomes a
   path: the listing's project ids and repository names, and both URL segments of a request.
 

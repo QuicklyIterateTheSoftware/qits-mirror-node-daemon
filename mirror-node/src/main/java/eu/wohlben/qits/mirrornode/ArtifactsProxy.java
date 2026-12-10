@@ -73,6 +73,12 @@ final class ArtifactsProxy {
   static final String PREFIX = "/artifacts/";
   static final Duration TIMEOUT = Duration.ofSeconds(30);
 
+  /**
+   * How often the {@code mirror/} part is walked regardless of fills: a fill past the cap trims at
+   * once, so this only corrects the running estimate (a file replaced, an operator's delete).
+   */
+  static final Duration TRIM_INTERVAL = Duration.ofHours(1);
+
   /** The largest forwarded JSON body that is buffered to rewrite; larger ones pass unmodified. */
   static final int MAX_REWRITE = 32 * 1024 * 1024;
 
@@ -103,6 +109,16 @@ final class ArtifactsProxy {
   private final ScheduledExecutorService timers =
       Executors.newSingleThreadScheduledExecutor(
           r -> Thread.ofPlatform().daemon().name("qits-mirror-node-artifacts-timer").unstarted(r));
+  /**
+   * The {@code mirror/} cap's trims (qits-3672), one at a time: at start, every {@link
+   * #TRIM_INTERVAL}, and after a fill takes the part past its cap.
+   */
+  private final ScheduledExecutorService trimmer =
+      Executors.newSingleThreadScheduledExecutor(
+          r -> Thread.ofPlatform().daemon().name("qits-mirror-node-artifacts-trim").unstarted(r));
+
+  private final AtomicBoolean trimQueued = new AtomicBoolean();
+  private volatile boolean firstTrimLogged;
   private final Map<String, CompletableFuture<Outcome>> downloads = new ConcurrentHashMap<>();
   private final Semaphore rewrites = new Semaphore(REWRITES);
 
@@ -149,6 +165,8 @@ final class ArtifactsProxy {
   /** The store's directories, then a token in the background until one is obtained. */
   void start() throws IOException {
     store.prepare();
+    trimmer.scheduleWithFixedDelay(
+        this::trim, 0, TRIM_INTERVAL.toMillis(), TimeUnit.MILLISECONDS);
     Thread.ofPlatform().daemon().name("qits-mirror-node-artifacts-token").start(this::firstToken);
   }
 
@@ -156,6 +174,7 @@ final class ArtifactsProxy {
     stopped = true;
     workers.shutdownNow();
     timers.shutdownNow();
+    trimmer.shutdownNow();
   }
 
   private void firstToken() {
@@ -339,6 +358,7 @@ final class ArtifactsProxy {
       store.unpin(part, path);
       return false;
     }
+    store.read(part, hit.get());
     serve(request, hit.get(), () -> store.unpin(part, path));
     return true;
   }
@@ -489,6 +509,9 @@ final class ArtifactsProxy {
       }
       store.commit(part, path, temporary, contentType);
       temporary = null;
+      if (store.mirrorOverCap()) {
+        requestTrim();
+      }
       LOG.infof(
           "artifacts: cached %s%s (%d bytes) in %d ms",
           part, path, written, (System.nanoTime() - started) / 1_000_000);
@@ -504,6 +527,43 @@ final class ArtifactsProxy {
           // A stray hidden temporary file is never served; a reset removes it with the volume.
         }
       }
+    }
+  }
+
+  /** One more trim after whatever runs now; folded when one is already queued. */
+  private void requestTrim() {
+    if (trimQueued.compareAndSet(false, true)) {
+      try {
+        trimmer.execute(this::trim);
+      } catch (java.util.concurrent.RejectedExecutionException stopping) {
+        trimQueued.set(false);
+      }
+    }
+  }
+
+  /** One {@link ArtifactStore#trimMirror}, logged once when it evicted, never thrown. */
+  private void trim() {
+    trimQueued.set(false);
+    try {
+      ArtifactStore.Trim trim = store.trimMirror();
+      if (trim.evicted() > 0 || trim.heldAfter() > store.mirrorMaxBytes()) {
+        LOG.infof(
+            "artifacts: the mirror part held %d bytes over its %d cap; evicted %d"
+                + " least-recently-read files (%d bytes), kept %d in use; it holds %d bytes",
+            trim.heldBefore(),
+            store.mirrorMaxBytes(),
+            trim.evicted(),
+            trim.evictedBytes(),
+            trim.busy(),
+            trim.heldAfter());
+      } else if (!firstTrimLogged) {
+        LOG.infof(
+            "artifacts: the mirror part holds %d bytes of its %d cap",
+            trim.heldAfter(), store.mirrorMaxBytes());
+      }
+      firstTrimLogged = true;
+    } catch (IOException | RuntimeException e) {
+      LOG.warnf("artifacts: the mirror part could not be trimmed (%s)", e.getMessage());
     }
   }
 

@@ -128,7 +128,11 @@ public class Main {
     ArtifactsProxy artifacts = null;
     ArtifactStore artifactStore = null;
     if (settings.artifacts()) {
-      artifactStore = new ArtifactStore(settings.artifactsDir());
+      artifactStore =
+          new ArtifactStore(
+              settings.artifactsDir(),
+              settings.artifactsMirrorMaxBytes(),
+              System::currentTimeMillis);
       artifacts =
           new ArtifactsProxy(
               vertx,

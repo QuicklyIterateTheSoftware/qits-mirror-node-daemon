@@ -3,14 +3,23 @@ package eu.wohlben.qits.mirrornode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * The artifacts part's disk (qits-3004): {@code <root>/registry/<path>} and {@code
@@ -26,6 +35,18 @@ import java.util.UUID;
  * <p><b>A file being served or filled is pinned</b> ({@link #pin}), and the inventory sync's {@link
  * #remove} never deletes a pinned file, nor one put in place at or after the moment its inventory
  * read began (qits-3020): a file's mtime is the moment {@link #commit} put it in place.
+ *
+ * <p><b>The {@code mirror/} part is capped locally</b> (qits-3672): Maven Central, npmjs and the Go
+ * proxy are never inventoried, and qits-mirror's own last-access eviction never sees a node's hits,
+ * so following it would drop exactly the files this node reads most. Over {@code mirrorMaxBytes},
+ * {@link #trimMirror} deletes the least recently read files down to {@link #LOW_WATER} of it, never
+ * a pinned one. <b>Last read is the file's mtime</b>: {@link #read} moves it forward on a hit, at
+ * most once per {@link #TOUCH_EVERY}. Not atime, which a {@code noatime}/{@code relatime} mount does
+ * not keep; and not an in-memory index as {@link ImageStore} keeps, because this part holds hundreds
+ * of thousands of small files where the image cache holds a few thousand digests — a walk per trim,
+ * which runs only once the part is over its cap, costs less than holding every path for the life of
+ * the process, and leaves nothing to rebuild or drift. Only {@code mirror/} is ever touched: in
+ * {@code registry/} the mtime is the inventory sync's put-in-place cut-off.
  */
 final class ArtifactStore {
 
@@ -46,7 +67,26 @@ final class ArtifactStore {
     GONE
   }
 
+  /** Where a trim stops: 90 % of the cap, so one fill past it does not start another walk. */
+  static final double LOW_WATER = 0.9;
+
+  /**
+   * How stale a mirror file's mtime must be before a hit moves it: one {@code setLastModifiedTime}
+   * per file per ten minutes at most, which is ample resolution for an order over gigabytes.
+   */
+  static final long TOUCH_EVERY = 10 * 60 * 1000L;
+
+  static final String MIRROR = "mirror";
+
   private final Path root;
+  private final long mirrorMaxBytes;
+  private final LongSupplier clock;
+
+  /**
+   * The {@code mirror/} part's bytes as last walked plus every commit since: an estimate that only
+   * decides when to walk, set exactly by each {@link #trimMirror}. -1 until the first walk.
+   */
+  private final AtomicLong mirrorBytes = new AtomicLong(-1);
 
   /** Guards {@link #pins}, and makes {@link #remove}'s check and delete one step. */
   private final Object lock = new Object();
@@ -54,8 +94,23 @@ final class ArtifactStore {
   /** {@code <part><path>} of every file being served or filled, and how many times. */
   private final Map<String, Integer> pins = new HashMap<>();
 
+  /** A store whose {@code mirror/} part is never trimmed, for the tests that do not ask. */
   ArtifactStore(Path root) {
+    this(root, Long.MAX_VALUE, System::currentTimeMillis);
+  }
+
+  /**
+   * @param mirrorMaxBytes the {@code mirror/} part's cap
+   * @param clock epoch millis, {@code System::currentTimeMillis} in the binary
+   */
+  ArtifactStore(Path root, long mirrorMaxBytes, LongSupplier clock) {
     this.root = root.toAbsolutePath().normalize();
+    this.mirrorMaxBytes = mirrorMaxBytes;
+    this.clock = clock;
+  }
+
+  long mirrorMaxBytes() {
+    return mirrorMaxBytes;
   }
 
   Path root() {
@@ -122,6 +177,25 @@ final class ArtifactStore {
     }
   }
 
+  /**
+   * Records a hit as a read: a {@code mirror/} file's mtime moves to now unless it is already
+   * within {@link #TOUCH_EVERY}. Best effort — a failure only costs that file its place in the
+   * order. {@code registry/} is left alone (its mtime is the inventory sync's cut-off).
+   */
+  void read(String part, Hit hit) {
+    if (!MIRROR.equals(part)) {
+      return;
+    }
+    try {
+      long now = clock.getAsLong();
+      if (Files.getLastModifiedTime(hit.file()).toMillis() < now - TOUCH_EVERY) {
+        Files.setLastModifiedTime(hit.file(), FileTime.fromMillis(now));
+      }
+    } catch (IOException ignored) {
+      // Removed meanwhile, or a read-only volume: readiness reports the latter.
+    }
+  }
+
   /** Keeps {@code path} of {@code part} from {@link #remove} until {@link #unpin}. */
   void pin(String part, String path) {
     synchronized (lock) {
@@ -175,8 +249,104 @@ final class ArtifactStore {
     Files.writeString(typeTemp, contentType == null ? "" : contentType, StandardCharsets.UTF_8);
     move(typeTemp, typeFile);
     // The moment it is put in place, not its last write: what the inventory sync's cut-off reads.
-    Files.setLastModifiedTime(temporary, FileTime.fromMillis(System.currentTimeMillis()));
+    Files.setLastModifiedTime(temporary, FileTime.fromMillis(clock.getAsLong()));
+    long size = MIRROR.equals(part) ? Files.size(temporary) : 0;
     move(temporary, file);
+    if (size > 0) {
+      mirrorBytes.getAndUpdate(bytes -> bytes < 0 ? bytes : bytes + size);
+    }
+  }
+
+  /**
+   * Whether the {@code mirror/} part is, by the estimate, over its cap: what decides that a commit
+   * is worth a {@link #trimMirror}'s walk. False before the first walk, which runs at start anyway.
+   */
+  boolean mirrorOverCap() {
+    return mirrorBytes.get() > mirrorMaxBytes;
+  }
+
+  /** What one {@link #trimMirror} found and did. */
+  record Trim(long heldBefore, long heldAfter, int evicted, long evictedBytes, int busy) {}
+
+  /**
+   * Walks {@code mirror/}; when it holds more than the cap, deletes the least recently read files
+   * (oldest mtime first) until it holds at most {@link #LOW_WATER} of it. A file pinned for a serve
+   * or a fill is skipped, and so is one whose mtime moved since the walk (read or replaced
+   * meanwhile); a fill in progress is a hidden temporary file, never counted or deleted. Each check
+   * and delete is one step under the pin lock, as in {@link #remove}. Runs on one thread at a time
+   * (the caller's single-flight); a commit meanwhile is counted again by the next walk.
+   */
+  Trim trimMirror() throws IOException {
+    record Found(Path file, long size, long mtime) {}
+    Path base = root.resolve(MIRROR);
+    List<Found> found = new ArrayList<>();
+    long[] held = {0};
+    if (Files.isDirectory(base)) {
+      Files.walkFileTree(
+          base,
+          new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+              if (attributes.isRegularFile() && !temporaryName(file)) {
+                found.add(
+                    new Found(file, attributes.size(), attributes.lastModifiedTime().toMillis()));
+                held[0] += attributes.size();
+              }
+              return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) {
+              // Deleted between listing and reading: simply not held.
+              return FileVisitResult.CONTINUE;
+            }
+          });
+    }
+    long before = held[0];
+    mirrorBytes.set(before);
+    if (before <= mirrorMaxBytes) {
+      return new Trim(before, before, 0, 0, 0);
+    }
+    long target = (long) (mirrorMaxBytes * LOW_WATER);
+    found.sort(Comparator.comparingLong(Found::mtime));
+    long now = before;
+    int evicted = 0;
+    long evictedBytes = 0;
+    int busy = 0;
+    for (Found candidate : found) {
+      if (now <= target) {
+        break;
+      }
+      String path = "/" + base.relativize(candidate.file()).toString();
+      synchronized (lock) {
+        if (pins.containsKey(MIRROR + path)) {
+          busy++;
+          continue;
+        }
+        try {
+          if (Files.getLastModifiedTime(candidate.file()).toMillis() != candidate.mtime()) {
+            continue;
+          }
+          Files.delete(candidate.file());
+          Files.deleteIfExists(typeFile(MIRROR, path));
+        } catch (NoSuchFileException gone) {
+          // Removed meanwhile (an operator): no longer held either way.
+        } catch (IOException e) {
+          continue;
+        }
+      }
+      now -= candidate.size();
+      mirrorBytes.addAndGet(-candidate.size());
+      evicted++;
+      evictedBytes += candidate.size();
+    }
+    return new Trim(before, now, evicted, evictedBytes, busy);
+  }
+
+  /** A download in progress: {@link #temporary}'s hidden {@code .<name>.qits-tmp-<uuid>}. */
+  private static boolean temporaryName(Path file) {
+    String name = file.getFileName().toString();
+    return name.startsWith(".") && name.contains(".qits-tmp-");
   }
 
   private static void move(Path from, Path to) throws IOException {

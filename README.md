@@ -161,7 +161,15 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   `Content-Type` in `<ARTIFACTS_DIR>/.content-types/<part>/<path>`. A miss is downloaded once (every
   request for the same path meanwhile waits for that download) to a hidden temporary file in the same
   directory, checked against `Content-Length`, renamed into place, and then served from disk.
-  Nothing is ever evicted; a reset of the option drops the volume.
+- **The mirror part is capped** (qits-3672). `mirror/` (Maven Central, npmjs, the Go proxy) is never
+  inventoried, so it is bounded locally: over `QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES` (20 GiB)
+  the least recently read files are deleted, with their content types, until it holds 90 % of the
+  cap — never a file being served or filled. Last read is the file's mtime, moved forward by a hit
+  (at most once per ten minutes per file; atime is not kept on a `noatime` mount). The part is walked
+  at start, every hour, and right after a fill takes it past the cap; a trim that evicted logs one
+  INFO line `artifacts: the mirror part held … evicted <n> least-recently-read files (<b> bytes)`.
+  `registry/` is never trimmed by size, only by the inventory sync; a reset of the option drops the
+  volume.
 - **npm packuments**: every `dist.tarball` on `REGISTRY_URL/` or `MIRROR_URL/` in a forwarded JSON
   200 is rewritten to `http://<the request's Host>/artifacts/registry/` resp. `/artifacts/mirror/`,
   the rest of the url kept and `Content-Length` recomputed, so tarballs come through the cache.
@@ -299,6 +307,7 @@ no authentication:
 | `QITS_MIRROR_NODE_MIRROR_URL` | `https://mirror.qits.<d>` (required while artifacts is on) |
 | `QITS_MIRROR_NODE_GO_MODULE_PREFIX` | the platform's Go module prefix, `qits.<d>` (qits-artifacts' `qits.artifacts.go.internal-module-prefix`); optional, read while artifacts is on; not a module path exits `2` |
 | `QITS_MIRROR_NODE_ARTIFACTS_DIR` | the artifacts cache; `/var/lib/qits-mirror-node-artifacts` (the runner's volume `qits-system-runner-mirror-artifacts-<id8>`) |
+| `QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES` | the artifacts part's `mirror/` cap in bytes; `21474836480` (20 GiB) |
 | `QITS_MIRROR_NODE_IMAGES` | the images part; `false` when unset |
 | `QITS_MIRROR_NODE_IMAGE_MIRROR_URL` | `https://mirror.qits.<d>` (required while images is on) |
 | `QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS` | the image listener's one address; `0.0.0.0` when unset, the runner passes the build network's gateway |

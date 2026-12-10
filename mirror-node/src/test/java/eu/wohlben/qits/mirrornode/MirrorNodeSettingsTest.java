@@ -189,6 +189,7 @@ class MirrorNodeSettingsTest {
     assertEquals(47381, settings.imagesPort());
     assertEquals(Path.of("/var/lib/qits-mirror-node-images"), settings.imagesDir());
     assertEquals(21474836480L, settings.imagesMaxBytes());
+    assertEquals(21474836480L, settings.artifactsMirrorMaxBytes());
     assertFalse(settings.toString().contains("s3cret"), "the secret is never in a log line");
   }
 
@@ -204,6 +205,7 @@ class MirrorNodeSettingsTest {
     env.put("QITS_MIRROR_NODE_IMAGES_PORT", "47381");
     env.put("QITS_MIRROR_NODE_IMAGES_DIR", "/srv/images");
     env.put("QITS_MIRROR_NODE_IMAGES_MAX_BYTES", "1048576");
+    env.put("QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES", "2097152");
     MirrorNodeSettings settings = MirrorNodeSettings.parse(env::get);
     assertTrue(settings.git());
     assertTrue(settings.artifacts());
@@ -213,6 +215,7 @@ class MirrorNodeSettingsTest {
     assertEquals("172.31.0.1", settings.imagesBindAddress());
     assertEquals(Path.of("/srv/images"), settings.imagesDir());
     assertEquals(1048576L, settings.imagesMaxBytes());
+    assertEquals(2097152L, settings.artifactsMirrorMaxBytes());
 
     env.remove("QITS_MIRROR_NODE_GITHOST_URL");
     env.remove("QITS_MIRROR_NODE_IMAGE_MIRROR_URL");
