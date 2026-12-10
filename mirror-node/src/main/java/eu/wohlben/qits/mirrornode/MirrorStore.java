@@ -222,6 +222,10 @@ final class MirrorStore {
    */
   void remove(Repo repo) {
     Path mirror = path(repo);
+    if (!Files.exists(mirror)) {
+      // Removed already: nothing to do and nothing to report.
+      return;
+    }
     try {
       deleteTree(mirror);
     } catch (IOException e) {

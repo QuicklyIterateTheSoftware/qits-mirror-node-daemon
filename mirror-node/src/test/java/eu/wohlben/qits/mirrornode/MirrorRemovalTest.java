@@ -107,6 +107,8 @@ class MirrorRemovalTest {
             Duration.ofMillis(200),
             Duration.ofMillis(50));
     node.start();
+    // The stream's first connect fetches the held mirrors; the start only clones (qits-3726).
+    node.connected();
   }
 
   static Catalog whole(List<Repo> repos, String... projects) {

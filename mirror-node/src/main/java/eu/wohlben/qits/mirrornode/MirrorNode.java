@@ -15,17 +15,23 @@ import org.jboss.logging.Logger;
  * The mirror's state and every decision about it: which repositories it holds ({@link Catalog}),
  * when each is synced ({@link SyncQueue} over {@link MirrorStore}), and whether it is ready.
  *
- * <p><b>Fresh by push, never by timer.</b> Three things start syncs and nothing else does:
+ * <p><b>Fresh by push, never by timer.</b> Four things start syncs and nothing else does:
  *
  * <ul>
- *   <li>the start, and <b>every (re)connect of the event stream</b> ({@link #connected()}): the
- *       listing is read again and every repository synced — cloned when not held, fetched when held
- *       — because the stream never replays and whatever was pushed while it was down arrives no
- *       other way;
+ *   <li>the start ({@link #start()}): the listing is read and every repository not held yet is
+ *       cloned, so the long clones begin before the stream is up;
+ *   <li><b>every (re)connect of the event stream</b> ({@link #connected()}), the first one
+ *       included: the listing is read again and every repository synced — cloned when not held,
+ *       fetched when held — because the stream never replays and whatever was pushed while it was
+ *       down arrives no other way;
  *   <li>a githost event ({@link #frame}): that one repository is fetched, coalesced;
  *   <li>an event about a repository the listing does not know: the listing is read again and every
  *       repository not held yet is cloned — a repository created since the last reading.
  * </ul>
+ *
+ * <p>Each repository's syncs go through {@link SyncQueue}, so these passes never run one
+ * repository's git twice at once: a pass asked for while another is reading the listing folds into
+ * one more after it, and a sync asked of a repository whose sync is only queued is that sync.
  *
  * <p><b>A repository deleted on githost is removed on the next whole listing</b> (qits-3020). githost
  * sends no event for a deletion, and a node may be offline when it happens, so the listing it
@@ -102,10 +108,16 @@ final class MirrorNode implements EventFollower.Listener {
     this.queue = new SyncQueue(syncs, this::syncOne, this::removeOne);
   }
 
-  /** The start: unfinished clones swept, the listing read, every repository synced. */
+  /**
+   * The start: unfinished clones swept, the listing read, every repository not held yet cloned and
+   * every mirror the listing no longer names removed. The held ones are fetched by the stream's
+   * first connect ({@link #connected()}), which comes right after and has to fetch every repository
+   * anyway, because a fetch that began before the stream connected may miss a push made meanwhile.
+   * Fetching them here as well ran every fetch twice at each start (qits-3726).
+   */
   void start() {
     store.sweep();
-    refresh(true);
+    refresh(false);
   }
 
   void stop() {

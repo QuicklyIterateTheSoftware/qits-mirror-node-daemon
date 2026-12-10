@@ -96,9 +96,9 @@ keeps on the node.
   each project's repositories from the githost (`GET /githost/api/projects/{id}/repositories`, at
   `QITS_MIRROR_NODE_GITHOST_URL` without its `/git`; qits-3387), and `git clone --mirror`s each from
   `<githostUrl>/<projectId>/<name>` into `<dataDir>/<projectId>/<name>.git`, two at a time. A clone
-  lands in a hidden sibling and is renamed into place, so a restart resumes: finished mirrors are
-  fetched, unfinished ones swept and cloned again. Each fresh clone gets one `repack -a -d -b`, so
-  it serves with a bitmap. A failed clone is retried after 30 s, doubling to 5 min.
+  lands in a hidden sibling and is renamed into place, so a restart resumes: unfinished ones are
+  swept and cloned again, and finished mirrors are fetched once the event stream connects. Each
+  fresh clone gets one `repack -a -d -b`, so it serves with a bitmap. A failed clone is retried after 30 s, doubling to 5 min.
 - **Fresh by push, never by timer.** Follows `GET <eventsUrl>/events/api/stream?names=SCMPublishCommit,
   SCMPublishTag,SCMDeleteBranch,SCMDeleteTag` (qits checkout-daemon's client, ported: backoff 1 → 30 s,
   60 s of silence is a drop). Each event fetches its repository (`git fetch --prune <upstream>

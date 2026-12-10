@@ -40,10 +40,14 @@ make (environment, port, a data directory) ends the process.
 - **Ready means whole and current**: every repository of the listing held *and* the stream
   connected. Do not loosen either half: a mirror missing a repository fails that clone in every
   workspace, and a disconnected one may serve an origin older than githost's.
-- **Fresh by push, never by timer.** Syncs start at start-up, on every stream (re)connect (everything,
-  because the stream never replays) and on an event (that repository). Do not add a polling loop.
+- **Fresh by push, never by timer.** Syncs start at start-up (clones of what is not held), on every
+  stream (re)connect, the first included (everything, because the stream never replays) and on an
+  event (that repository). Do not add a polling loop, and do not make the start fetch the held
+  mirrors too: the first connect follows it within milliseconds and fetched them all again
+  (qits-3726).
 - **One git process per mirror.** `SyncQueue` keeps one sync in flight per repository and folds every
-  request made meanwhile into one more. Two repositories sync side by side, at most
+  request made meanwhile into one more; a request for a repository whose sync is only queued, not
+  started, is that sync (qits-3726). Two repositories sync side by side, at most
   `…_SYNC_PARALLELISM` (2).
 - **Only a whole listing removes a mirror** (qits-3020). `Catalog.removable` answers per project:
   a skipped row makes its listing partial, and a partial or failed listing removes nothing.
