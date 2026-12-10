@@ -7,38 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
-            "operationId": "listInventoryDigests"
-          },
-          "qits-trigger": {
-            "app": "qits-mirror-node-daemon",
-            "call": "InventorySync: at start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL",
-            "kind": "call"
-          }
-        }
-      },
-      "description": "InventorySync: at start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL: listInventoryDigests",
-      "key": "60d5100f",
-      "pending": false,
-      "providerStates": [
-        {
-          "name": "an inventory while the store is still copied from the old service"
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "path": "/artifacts/api/inventory/digests"
-      },
-      "response": {
-        "status": 503
-      },
-      "type": "Synchronous/HTTP"
-    },
-    {
-      "comments": {
-        "references": {
-          "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "listInventoryDigests"
           },
           "qits-trigger": {
@@ -116,38 +85,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-artifacts-service",
-            "operationId": "listInventoryFiles"
-          },
-          "qits-trigger": {
-            "app": "qits-mirror-node-daemon",
-            "call": "InventorySync: at start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL",
-            "kind": "call"
-          }
-        }
-      },
-      "description": "InventorySync: at start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL: listInventoryFiles",
-      "key": "ee3498e7",
-      "pending": false,
-      "providerStates": [
-        {
-          "name": "an inventory while the store is still copied from the old service"
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "path": "/artifacts/api/inventory/files"
-      },
-      "response": {
-        "status": 503
-      },
-      "type": "Synchronous/HTTP"
-    },
-    {
-      "comments": {
-        "references": {
-          "qits-call": {
-            "app": "qits-artifacts-service",
+            "app": "qits-artifacts-goservice",
             "operationId": "listInventoryFiles"
           },
           "qits-trigger": {
@@ -229,6 +167,6 @@
     "plugins": []
   },
   "provider": {
-    "name": "qits-artifacts-service"
+    "name": "qits-artifacts-goservice"
   }
 }

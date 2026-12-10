@@ -44,7 +44,7 @@
         <qits.githost-golden-masters.version>2026.1209.223215</qits.githost-golden-masters.version>
         <!-- The inventory sync's two upstreams (qits-3020): qits-artifacts-goservice's recordings
              (its index names the application qits-artifacts; it verifies the pacts of the provider
-             qits-artifacts-service) and qits-mirror's. The first versions recording the inventory
+             qits-artifacts-goservice) and qits-mirror's. The first versions recording the inventory
              operations. -->
         <qits.artifacts-goservice-golden-masters.version>2026.1210.113845</qits.artifacts-goservice-golden-masters.version>
         <qits.mirror-golden-masters.version>2026.1209.211010</qits.mirror-golden-masters.version>
