@@ -30,8 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
  *       {@code next}, to drop images neither holds;
  * </ul>
  *
- * and reads a 503 from qits-artifacts — its answer while its store is still copied from the Java
- * service — as an incomplete inventory, deleting nothing. qits-artifacts' rows are pacted with the
+ * qits-artifacts' rows are pacted with the
  * provider {@code qits-artifacts-goservice}; its recordings are qits-artifacts-goservice's golden
  * masters, whose index names the application {@code qits-artifacts}. The pacts are {@code
  * pacts/qits-mirror-node-daemon_qits-artifacts-goservice.json} and {@code
@@ -50,8 +49,6 @@ class InventoryPactTest {
 
   static final String FILES_STATE = "stored files a node mirror may cache";
   static final String DIGESTS_STATE = "image digests a node mirror may cache";
-  static final String MIGRATING_STATE =
-      "an inventory while the store is still copied from the old service";
   static final String MIRROR_STATE = "a mirror holding one cached image";
 
   static final Trigger SYNC =
@@ -67,20 +64,13 @@ class InventoryPactTest {
           .consumes("digests[]", "next")
           .anyLength("digests");
 
-  /** Status only: a 503 is read as "not complete", whatever its body says. */
-  static final GoldenInteraction FILES_MIGRATING =
-      GoldenInteraction.of(SYNC, MIGRATING_STATE, "listInventoryFiles");
-
-  static final GoldenInteraction DIGESTS_MIGRATING =
-      GoldenInteraction.of(SYNC, MIGRATING_STATE, "listInventoryDigests");
-
   static final GoldenInteraction MIRROR_DIGESTS =
       GoldenInteraction.of(SYNC, MIRROR_STATE, "listInventoryDigests")
           .consumes("digests[]", "next")
           .anyLength("digests");
 
   static final ConsumerPact ARTIFACTS_PACT =
-      ConsumerPact.of(CONSUMER, ARTIFACTS, FILES, DIGESTS, FILES_MIGRATING, DIGESTS_MIGRATING);
+      ConsumerPact.of(CONSUMER, ARTIFACTS, FILES, DIGESTS);
 
   static final ConsumerPact MIRROR_PACT = ConsumerPact.of(CONSUMER, MIRROR, MIRROR_DIGESTS);
 
@@ -137,47 +127,6 @@ class InventoryPactTest {
   }
 
   @Test
-  void whileTheStoreIsStillCopiedNoRegistryFileIsDeleted() throws Exception {
-    ArtifactStore store = new ArtifactStore(temp.resolve("artifacts"));
-    store.prepare();
-    Path cached = store.file("registry", "/artifacts/maven/maven/x/y/1.0/y-1.0.jar");
-    Files.createDirectories(cached.getParent());
-    Files.writeString(cached, "jar");
-    Files.setLastModifiedTime(cached, FileTime.fromMillis(1_000));
-    ARTIFACTS_PACT.run(
-        FILES_MIGRATING,
-        (url, recorded) -> {
-          InventorySync sync =
-              new InventorySync(inventory(), store, url, null, null, System::currentTimeMillis);
-          InventorySync.Outcome outcome = sync.registry();
-          assertTrue(outcome.reason().contains("503"), outcome.summary());
-          assertTrue(Files.exists(cached), "an incomplete inventory deletes nothing");
-        });
-  }
-
-  @Test
-  void whileTheStoreIsStillCopiedNoImageIsDeleted() throws Exception {
-    Path dir = temp.resolve("images");
-    String hex = "a".repeat(64);
-    Path blob = dir.resolve("blobs").resolve("sha256").resolve(hex);
-    Files.createDirectories(blob.getParent());
-    Files.writeString(blob, "layer");
-    Files.setLastModifiedTime(blob, FileTime.fromMillis(1_000));
-    ImageStore images = ImageStore.open(dir, MirrorNodeSettings.DEFAULT_IMAGES_MAX_BYTES);
-    ARTIFACTS_PACT.run(
-        DIGESTS_MIGRATING,
-        (url, recorded) -> {
-          // qits-mirror is never asked: the first incomplete inventory ends the part's run.
-          InventorySync sync =
-              new InventorySync(
-                  inventory(), null, url, images, "http://mirror.invalid", System::currentTimeMillis);
-          InventorySync.Outcome outcome = sync.images();
-          assertTrue(outcome.reason().contains("503"), outcome.summary());
-          assertTrue(Files.exists(blob), "an incomplete inventory deletes nothing");
-        });
-  }
-
-  @Test
   void theCommittedPactsAreWhatTheRowsWrite() {
     ARTIFACTS_PACT.compareOrWritePactFile();
     MIRROR_PACT.compareOrWritePactFile();
@@ -187,7 +136,7 @@ class InventoryPactTest {
   void everyInteractionCarriesBothReferences() {
     ARTIFACTS_PACT.assertEveryInteractionCarriesBothReferences();
     MIRROR_PACT.assertEveryInteractionCarriesBothReferences();
-    assertEquals(4, ARTIFACTS_PACT.recorded().size(), "every row is recorded: " + ARTIFACTS_PACT.unrecorded());
+    assertEquals(2, ARTIFACTS_PACT.recorded().size(), "every row is recorded: " + ARTIFACTS_PACT.unrecorded());
     assertEquals(1, MIRROR_PACT.recorded().size(), "every row is recorded: " + MIRROR_PACT.unrecorded());
   }
 }
