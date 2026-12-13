@@ -23,8 +23,8 @@ whether it links anything glibc-only.
 
 **An empty `defaultValue` is not a default** — so nothing here reads SmallRye at all.
 `MirrorNodeSettings` reads the runner's environment raw (`QITS_MIRROR_NODE_*`), and a missing
-required variable exits `2` with one sentence. The release's QA step runs the built binary under
-`env -i` to prove it.
+required variable exits `2` with one sentence. `docker/Dockerfile`'s `build` stage runs the built
+binary under `env -i` to prove it.
 
 **A healthy mirror never exits.** A refused listing, a failed clone, a refused or dropped stream are
 retried with a backoff, and a failed image fill is answered to its client; only a start it cannot
@@ -125,12 +125,14 @@ for the client's HTTP Basic, with a second port as redirect storage. Anything OS
 
 ## Releasing
 
-`.config/qits/release.yml` declares both slots of the `daemon` archetype and two artifacts: the image
+`.config/qits/release.yml` names the `daemon` archetype and declares two artifacts: the image
 `qits/qits-mirror-node` with its SBOM, and after it the pin jar `eu.wohlben.qits:qits-mirror-node-image`
 (qits-3010), whose `MirrorNodeImage.VERSION` is that image's tag. The image reaches nodes only through
 qits-system-service's pom pin on that jar, moved by the maintenance bump after the first adoption;
 `qits.system.targets.node-mirror-image` there is only a deployment override.
 There is no `deployments.yml` and must not be one: nothing deploys this image.
+The suite (`./mvnw verify`) runs as `.config/qits/release-steps.yml`'s `build and test`, before
+`build daemon`; the binary's smoke is a RUN in the Dockerfile's `build` stage (qits-3756).
 
 ## Formatting
 

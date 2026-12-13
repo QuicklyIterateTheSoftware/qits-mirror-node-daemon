@@ -6,7 +6,8 @@
 # host`, `--restart unless-stopped`, its state volume at /var/lib/qits-mirror-node). So the last
 # stage, and the default target, is `image`: the binary and git, pushed as
 # `<registry>/qits/qits-mirror-node:<version>`. The `binary` target exports the bare file for the
-# release's QA smoke and for a developer; nothing publishes it.
+# daemon archetype's `build daemon` and for a developer; nothing publishes it. The binary's smoke runs
+# in the `build` stage, which every target reaches.
 #
 # The toolchain image is `docker/Dockerfile.musl-builder`, built first and named here by
 # BUILDER_IMAGE; its LAST stage must stay the toolchain, which is why the build stages live in this
@@ -70,6 +71,30 @@ RUN --mount=type=secret,id=qits-client-id \
       -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
       -Dcyclonedx.skipNotDeployed=false \
  && ldd mirror-node/target/qits-mirror-node 2>&1 | grep -qE "statically linked|not a dynamic executable"
+
+# --- the binary's smoke (qits-3756) ----------------------------------------------------------------
+# Run here, in the stage that makes the binary, because every target reaches it: `image` (what the
+# release's image lease builds, the default target), `binary` (the archetype's `build daemon`) and
+# `sbom`. Until qits-3756 it was the retired qits-ci `release-request:` slot's, run on the exported
+# file; the probes are that slot's, word for word.
+#
+# THE VERSION PROBE: `--version` prints `qits-mirror-node <version>`, answered before Quarkus starts,
+# so stdout is exactly that one line — the version the image will be tagged with. Run under `env -i`,
+# so nothing of this RUN's environment (the build args among it) can stand in for it.
+#
+# THE NO-ENVIRONMENT PROBE: the one line an operator who ran the image bare gets, exit 2. The suite
+# cannot see a native-image startup failure; this can.
+RUN binary=mirror-node/target/qits-mirror-node; \
+    expected=$(sed -n 's:^    <version>\(.*\)</version>$:\1:p' pom.xml | head -1); \
+    printed=$(env -i "$binary" --version); \
+    [ -n "$expected" ] && [ "$printed" = "qits-mirror-node $expected" ] || { \
+      echo "the binary printed '$printed', the tree carries '$expected'" >&2; \
+      exit 1; \
+    }; \
+    code=0; \
+    env -i "$binary" >/dev/null 2>&1 || code=$?; \
+    [ "$code" = 2 ] || { echo "the mirror binary started with no environment exited $code, expected 2" >&2; exit 1; }; \
+    echo "qits-mirror-node built: $printed, $(sha256sum "$binary" | cut -d' ' -f1)"
 
 # --- sbom -----------------------------------------------------------------------------------------
 # The mirror-node module's CycloneDX document, reached with `--opt target=sbom --output
