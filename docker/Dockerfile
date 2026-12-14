@@ -9,18 +9,136 @@
 # daemon archetype's `build daemon` and for a developer; nothing publishes it. The binary's smoke runs
 # in the `build` stage, which every target reaches.
 #
-# The toolchain image is `docker/Dockerfile.musl-builder`, built first and named here by
-# BUILDER_IMAGE; its LAST stage must stay the toolchain, which is why the build stages live in this
-# file and not in that one.
+# The toolchain is the `tarballs` and `toolchain` stages below (qits-3883; it was
+# docker/Dockerfile.musl-builder). `build` starts FROM ${BUILDER_IMAGE}, which names the `toolchain`
+# stage by default, so one file builds everything and a toolchain edit reaches the image.
 #
-# A developer's build is two lines:
+# A developer's build is one line and needs the platform's maven repository (see below and the
+# toolchain section):
 #
-#     docker build -t qits/graalvmce-musl-builder:jdk-25 -f docker/Dockerfile.musl-builder docker/
 #     docker build -t qits-mirror-node:dev -f docker/Dockerfile .
 #
-# (`--target binary --output type=local,dest=out` instead of `-t` for the file alone.)
+# (`--target binary --output type=local,dest=out` instead of `-t` for the file alone. A host
+# `./mvnw package -Dnative` runs in a container from `qits/graalvmce-musl-builder:jdk-25`
+# (application.properties); `--target toolchain -t qits/graalvmce-musl-builder:jdk-25` builds it.)
 #
-ARG BUILDER_IMAGE=qits/graalvmce-musl-builder:jdk-25
+# --- the toolchain: stages `tarballs` and `toolchain` (qits-3883) ----------------------------------
+# Until qits-3883 this was docker/Dockerfile.musl-builder, a copy of qits-ci-daemon's, built and
+# pushed as an image of its own and named by BUILDER_IMAGE. The release's image lease forced
+# `graalvmce-musl-builder:jdk-25`, a tag nothing built any more, so an edit to that file never
+# reached the image. Folded in here, as qits-platform-access-monorepo's docker/Dockerfile has it: the
+# build stage starts FROM the `toolchain` stage, nothing is pushed, and BuildKit's layer cache makes
+# the two stages a cache hit after the first build. A toolchain edit is an edit of this file and
+# reaches the next image.
+#
+# GraalVM native-image plus a musl toolchain and a musl-built zlib.
+#
+# WHY GraalVM CE AND NOT MANDREL (quay.io/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25, which
+# qits-workspace-daemon uses). Read this before "harmonizing" the two:
+#
+#  1. Mandrel ships static JDK libraries for glibc only — /opt/mandrel/lib/static/linux-amd64/glibc
+#     and nothing beside it. A `--libc=musl` build dies at [1/8] Initializing in about two seconds:
+#
+#         Error: Building images on LINUX_AMD64 (target libc: musl) is not supported on your
+#         platform. Missing libraries: java, nio, net
+#         (search path: /opt/mandrel/lib/static/linux-amd64/musl)
+#
+#     Nothing is installable after the fact: libjava.a/libnio.a/libnet.a for musl are part of the
+#     JDK distribution, and Mandrel omits them. GraalVM CE ships both flavours, which is the whole
+#     reason the base differs.
+#  2. Neither image carries a musl *toolchain* — no musl-gcc, no libc.a, no libz.a — and quay
+#     publishes no musl-flavoured tag for any Quarkus builder image, Mandrel or CE. So the toolchain
+#     half is added here, from GraalVM's own documented static-image recipe.
+#
+# The alternative is shipping a glibc-linked binary, which does not execute at all on an
+# alpine-family image — and this image is `alpine:*`. The static musl binary costs about 5% in size
+# over the glibc-dynamic one.
+#
+# `mirror.qits.${QITS_DOMAIN}/quay/…` (TOOLCHAIN_BASE) is qits-mirror's pull-through mirror of
+# quay.io. The tag is upstream's, unchanged — the mirror revalidates it, so `jdk-25` still moves when
+# quay moves it.
+#
+# WHERE THE TWO TARBALLS COME FROM. The platform's own maven repository, not the internet: the
+# upstream bytes, uploaded once and unmodified under `eu.wohlben.qits.toolchain`:
+#
+#   x86_64-linux-musl-native.tgz  89080066 B  sha256 eb1db6f0f3c2bdbdbfb993d7ef7e2eeef82ac1259f6a6e1757c33a97dbcef3ad
+#                                 from https://more.musl.cc/11.2.1/x86_64-linux-musl/
+#   zlib-1.3.1.tar.gz              1512791 B  sha256 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+#                                 from the GitHub release, not zlib.net, which 404s old versions as
+#                                 soon as a new one lands
+#
+# THE URL IS `<maven root>/<path>`, AND THE ROOT IS THE INJECTED ONE WHEN THERE IS ONE. The release's
+# image lease (qits-release, an IMAGE_BUILD lease) passes no secret at all and injects
+# QITS_MAVEN_REPOSITORY_URL, the node mirror's unauthenticated hosted Maven
+# (`http://<gateway>:47380/artifacts/registry/artifacts/maven/maven`). `registry.qits.<domain>`
+# answers 401 anonymously, so that injected root is the only one such a build can read. A hand build
+# that passes no QITS_MAVEN_REPOSITORY_URL falls back to `https://registry.qits.${QITS_DOMAIN}/…`,
+# which needs a credential: BuildKit's HTTP source sends `Authorization: Bearer <value>` from a
+# session secret named `HTTP_AUTH_TOKEN_<host>` when one is passed
+# (`--secret id=HTTP_AUTH_TOKEN_registry.qits.<domain>,env=QITS_TOKEN`), and nothing otherwise. Or
+# pass MUSL_URL and ZLIB_URL outright, the upstream URLs above for a dev machine off the platform:
+#
+#   docker build -f docker/Dockerfile \
+#     --build-arg TOOLCHAIN_BASE=quay.io/quarkus/ubi10-quarkus-graalvmce-builder-image:jdk-25 \
+#     --build-arg MUSL_URL=https://more.musl.cc/11.2.1/x86_64-linux-musl/x86_64-linux-musl-native.tgz \
+#     --build-arg ZLIB_URL=https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz .
+#
+# THE FETCH IS AN `ADD` IN A `scratch` STAGE, and that is the load-bearing part. BuildKit resolves an
+# `ADD <url>` itself, in buildkitd's own network context — where the `FROM` lines resolve and where
+# an image lease's RUN steps reach the node mirror — and caches it by URL and ETag. The stage is
+# `scratch` because nothing runs in it, and the tarballs reach the toolchain stage as a bind mount
+# rather than a COPY, so 90 MB of tarball never becomes a layer. The root is chosen by the ARG
+# defaults below (`${QITS_MAVEN_REPOSITORY_URL:-…}`), so no RUN, no curl and no second base image is
+# needed to choose it.
+#
+# The domain, the injected root and the derived URLs are global, above the first FROM, so the FROM
+# lines and the `tarballs` stage can read them; a stage that reads one names it again.
+ARG QITS_DOMAIN=wohlben.eu
+ARG QITS_MAVEN_REPOSITORY_URL=
+ARG TOOLCHAIN_MAVEN_ROOT=${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.${QITS_DOMAIN}/artifacts/maven/maven}
+ARG MUSL_URL=${TOOLCHAIN_MAVEN_ROOT}/eu/wohlben/qits/toolchain/x86_64-linux-musl-native/11.2.1/x86_64-linux-musl-native-11.2.1.tgz
+ARG ZLIB_URL=${TOOLCHAIN_MAVEN_ROOT}/eu/wohlben/qits/toolchain/zlib/1.3.1/zlib-1.3.1.tar.gz
+ARG TOOLCHAIN_BASE=mirror.qits.${QITS_DOMAIN}/quay/quarkus/ubi10-quarkus-graalvmce-builder-image:jdk-25
+# A stage name by default. An image name instead (a prebuilt toolchain) skips the two stages.
+ARG BUILDER_IMAGE=toolchain
+
+FROM scratch AS tarballs
+ARG MUSL_URL
+ARG ZLIB_URL
+ADD $MUSL_URL /musl.tgz
+ADD $ZLIB_URL /zlib.tar.gz
+
+FROM ${TOOLCHAIN_BASE} AS toolchain
+USER root
+
+RUN --mount=type=bind,from=tarballs,target=/tarballs \
+    mkdir -p /opt/musl \
+ && tar -xzf /tarballs/musl.tgz -C /opt/musl --strip-components=1 \
+ && /opt/musl/bin/x86_64-linux-musl-gcc --version
+
+# native-image with --libc=musl invokes `x86_64-linux-musl-gcc`, so that name must be on PATH — but
+# ONLY that name. Putting /opt/musl/bin itself on PATH also shadows the system `gcc`, and then any
+# *glibc* native build in the same image dies in native-image's C query step with a wall of
+# "'LC_ADDRESS' undeclared / 'LM_ID_BASE' undeclared" (musl has no glibc-only locale categories and
+# no dlmopen namespace macros). A shim directory holding just the target-prefixed symlinks keeps the
+# system gcc the default.
+RUN mkdir -p /opt/musl-shim \
+ && for f in /opt/musl/bin/x86_64-linux-musl-*; do ln -s "$f" "/opt/musl-shim/$(basename "$f")"; done
+ENV PATH=/opt/musl-shim:$PATH
+
+# native-image links `-lz`, so zlib has to exist for the musl target too — compiled against the
+# toolchain above and installed into the same prefix.
+RUN --mount=type=bind,from=tarballs,target=/tarballs \
+    mkdir -p /tmp/zlib \
+ && tar -xzf /tarballs/zlib.tar.gz -C /tmp/zlib --strip-components=1 \
+ && cd /tmp/zlib \
+ && CC=/opt/musl/bin/x86_64-linux-musl-gcc ./configure --static --prefix=/opt/musl \
+ && make -j"$(nproc)" && make install \
+ && rm -rf /tmp/zlib
+
+# Back to the unprivileged user the base image runs the build as.
+USER 1001
+
 
 # --- stage `build`: the musl native compile -------------------------------------------------------
 # USER root because the base image ends on 1001 and the checkout arrives owned by root.

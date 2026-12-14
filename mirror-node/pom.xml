@@ -16,7 +16,7 @@
          as a container on the lease network, that keeps a bare `git clone - -mirror` of every
          repository on the platform and serves them read-only over smart HTTP. A Quarkus command-mode
          app compiled to a fully static musl GraalVM native image, exactly as qits-ci-daemon's binary
-         is (see ../docker/Dockerfile.musl-builder).
+         is (see the toolchain stage of ../docker/Dockerfile).
 
          The dependency set is qits-ci-daemon's: quarkus-arc for CDI + command mode, quarkus-vertx
          for a managed Vertx carrying the HTTP server (as qits-workspace-daemon's WorkspaceApi binds

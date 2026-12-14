@@ -5,9 +5,9 @@
 # artifact shadow what the builder stage compiles, so a green build can ship bytes nobody just
 # produced. .git is the same cost with none of the benefit: nothing in the build reads history.
 #
-# This file is the CONTEXT ROOT's, so it applies to `--local context=.` builds of docker/Dockerfile
-# and to nothing else. `docker/Dockerfile.musl-builder` is built with `docker/` as its context —
-# qits-bootstrap-cli builds it that way too — and is unaffected.
+# This file is the CONTEXT ROOT's, so it applies to `--local context=.` builds of docker/Dockerfile,
+# whose `toolchain` stage (qits-3883, until then docker/Dockerfile.musl-builder) copies nothing from
+# the context and is unaffected.
 target/
 **/target/
 .git/

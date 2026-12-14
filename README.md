@@ -341,9 +341,8 @@ failed clone and a dropped stream are retried, a failed fill is answered.
 pom.xml                      standalone root (Quarkus 3.40.1, Java 25)
 mirror-node-image/           the pin jar eu.wohlben.qits:qits-mirror-node-image (MirrorNodeImage)
 mirror-node/                 the binary: eu.wohlben.qits.mirrornode
-docker/Dockerfile            native build → alpine + git + git-daemon, uid 10001, both state
-                             directories, HEALTHCHECK
-docker/Dockerfile.musl-builder   a copy of qits-ci-daemon's toolchain
+docker/Dockerfile            musl toolchain stages, native build → alpine + git + git-daemon,
+                             uid 10001, both state directories, HEALTHCHECK
 .config/qits/release.yml     archetype daemon; publishes the docker artifact qits/qits-mirror-node,
                              then the pin jar
 .config/qits/repository.yml  archetype DAEMON

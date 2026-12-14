@@ -14,8 +14,8 @@ masters, qits-3387), so `./mvnw verify` needs the `qits-maven` login `qits regis
 It is the gate, and it needs `git` with `http-backend` on the machine (Alpine: the `git-daemon`
 package; maven-base carries it).
 
-**It compiles to a fully static musl GraalVM native image** (`docker/Dockerfile.musl-builder`, a copy
-of qits-ci-daemon's — toolchain changes are made there first). No Jackson (`io.vertx.core.json`), no
+**It compiles to a fully static musl GraalVM native image** (the `toolchain` stage of
+`docker/Dockerfile`, qits-3883: a toolchain edit there reaches the next image). No Jackson (`io.vertx.core.json`), no
 REST client (`java.net.http`, as qits checkout-daemon), no git library (`ProcessBuilder` and the
 `git` CLI, as qits-ci-daemon's `MirrorWorktree`), and the HTTP server is Vert.x core's, as
 qits-workspace-daemon's `WorkspaceApi`. Every dependency is a decision about image size and about
