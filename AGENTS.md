@@ -131,7 +131,7 @@ for the client's HTTP Basic, with a second port as redirect storage. Anything OS
 qits-system-service's pom pin on that jar, moved by the maintenance bump after the first adoption;
 `qits.system.targets.node-mirror-image` there is only a deployment override.
 There is no `deployments.yml` and must not be one: nothing deploys this image.
-The suite (`./mvnw verify`) runs as `.config/qits/release-steps.yml`'s `build and test`, before
+The suite (`./mvnw verify`) runs as the daemon archetype's `build and test`, before
 `build daemon`; the binary's smoke is a RUN in the Dockerfile's `build` stage (qits-3756).
 
 ## Formatting
