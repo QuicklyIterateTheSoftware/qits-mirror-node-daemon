@@ -37,8 +37,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The artifacts part against two stub upstreams (a qits-artifacts and a qits-mirror stand-in), wired
- * as {@link Main#run} wires it with the git part off.
+ * The artifacts part against a stub upstream (qits-artifacts), wired through {@link GitHttpServer}
+ * over loopback HTTP so the end-to-end byte path, headers, host rewrite and timeouts are all real.
  */
 class ArtifactsProxyTest {
 
@@ -49,7 +49,6 @@ class ArtifactsProxyTest {
   @TempDir Path temp;
 
   private Stub registry;
-  private Stub mirror;
   private Vertx vertx;
   private ArtifactsProxy proxy;
   private GitHttpServer server;
@@ -61,7 +60,6 @@ class ArtifactsProxyTest {
   @BeforeEach
   void setUp() throws Exception {
     registry = new Stub();
-    mirror = new Stub();
     vertx = Vertx.vertx();
     TokenSource bearer =
         () -> {
@@ -75,7 +73,6 @@ class ArtifactsProxyTest {
             vertx,
             new ArtifactStore(temp.resolve("artifacts")),
             registry.origin(),
-            mirror.origin(),
             GO_PREFIX,
             HttpClient.newBuilder()
                 .proxy(HttpClient.Builder.NO_PROXY)
@@ -93,7 +90,6 @@ class ArtifactsProxyTest {
     server.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     registry.close();
-    mirror.close();
   }
 
   @Test
@@ -150,11 +146,15 @@ class ArtifactsProxyTest {
     registry.answer(METADATA, 200, "application/xml", "<metadata/>".getBytes(StandardCharsets.UTF_8));
     String packument =
         "{\"name\":\"lodash\",\"versions\":{\"4.17.21\":{\"dist\":{\"tarball\":\""
-            + mirror.origin()
-            + "/npm/npmjs/lodash/-/lodash-4.17.21.tgz\",\"integrity\":\"sha512-ü\"}}}}";
-    mirror.answer("/npm/npmjs/lodash", 200, "application/json", packument.getBytes(StandardCharsets.UTF_8));
-    mirror.answer(
-        "/npm/npmjs/lodash/-/lodash-4.17.21.tgz", 200, "application/octet-stream", new byte[] {1, 2, 3});
+            + registry.origin()
+            + "/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz\",\"integrity\":\"sha512-ü\"}}}}";
+    registry.answer(
+        "/artifacts/npm/npmjs/lodash", 200, "application/json", packument.getBytes(StandardCharsets.UTF_8));
+    registry.answer(
+        "/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz",
+        200,
+        "application/octet-stream",
+        new byte[] {1, 2, 3});
     String scoped =
         "{\"versions\":{\"1.0.0\":{\"dist\":{\"tarball\":\""
             + registry.origin()
@@ -168,10 +168,13 @@ class ArtifactsProxyTest {
     for (int i = 0; i < 2; i++) {
       HttpResponse<byte[]> metadata = get("/artifacts/registry" + METADATA, Map.of());
       assertEquals("<metadata/>", new String(metadata.body(), StandardCharsets.UTF_8));
-      HttpResponse<byte[]> lodash = get("/artifacts/mirror/npm/npmjs/lodash", Map.of());
+      HttpResponse<byte[]> lodash = get("/artifacts/registry/artifacts/npm/npmjs/lodash", Map.of());
       assertEquals(200, lodash.statusCode());
       String body = new String(lodash.body(), StandardCharsets.UTF_8);
-      String local = "http://127.0.0.1:" + port + "/artifacts/mirror/npm/npmjs/lodash/-/lodash-4.17.21.tgz";
+      String local =
+          "http://127.0.0.1:"
+              + port
+              + "/artifacts/registry/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz";
       assertTrue(body.contains("\"tarball\":\"" + local + "\""), body);
       assertTrue(body.contains("sha512-ü"), "UTF-8 passes through untouched: " + body);
       assertEquals(
@@ -179,7 +182,7 @@ class ArtifactsProxyTest {
           lodash.headers().firstValue("Content-Length").orElseThrow());
     }
     assertEquals(2, registry.hits(METADATA));
-    assertEquals(2, mirror.hits("/npm/npmjs/lodash"));
+    assertEquals(2, registry.hits("/artifacts/npm/npmjs/lodash"));
 
     // A scoped packument, its slash encoded as npm sends it, is forwarded verbatim and rewritten.
     HttpResponse<byte[]> angular = get("/artifacts/registry/artifacts/npm/npm/@qits%2fangular", Map.of());
@@ -189,30 +192,30 @@ class ArtifactsProxyTest {
             .contains("http://127.0.0.1:" + port + "/artifacts/registry/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz"));
 
     // The rewritten tarball url comes through the cache.
-    String tarball = "/artifacts/mirror/npm/npmjs/lodash/-/lodash-4.17.21.tgz";
+    String tarball = "/artifacts/registry/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz";
     assertArrayEquals(new byte[] {1, 2, 3}, get(tarball, Map.of()).body());
     assertArrayEquals(new byte[] {1, 2, 3}, get(tarball, Map.of()).body());
-    assertEquals(1, mirror.hits("/npm/npmjs/lodash/-/lodash-4.17.21.tgz"));
+    assertEquals(1, registry.hits("/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz"));
   }
 
   // --- npm lockfile paths (qits-3294) ------------------------------------------------------------
 
-  static final String NPMJS_TARBALL = "/npm/npmjs/is-number/-/is-number-7.0.0.tgz";
+  static final String NPMJS_TARBALL = "/artifacts/npm/npmjs/is-number/-/is-number-7.0.0.tgz";
   static final String HOSTED_TARBALL = "/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz";
 
   @Test
   void lockfileTarballPathsAreServedInBothShapesNpmSendsFromOneCache() throws Exception {
     byte[] isNumber = {1, 2, 3};
     byte[] angular = {4, 5, 6};
-    mirror.answer(NPMJS_TARBALL, 200, "application/octet-stream", isNumber);
+    registry.answer(NPMJS_TARBALL, 200, "application/octet-stream", isNumber);
     registry.answer(HOSTED_TARBALL, 200, "application/octet-stream", angular);
     proxy.start();
 
     // replace-registry-host=always against the routed default registry
-    // http://<gw>:47380/artifacts/mirror/npm/npmjs/: npm 11 nests the lockfile path under the
-    // registry's own path; older npm swaps the host alone.
-    String nested = ArtifactsProxy.NPM_REGISTRY;
-    for (String path : List.of(nested + NPMJS_TARBALL, NPMJS_TARBALL, "/artifacts/mirror" + NPMJS_TARBALL)) {
+    // http://<gw>:47380/artifacts/registry/artifacts/npm/npmjs/: npm 11 nests the lockfile path
+    // under the registry's own path; older npm swaps the host alone.
+    String nested = ArtifactsProxy.NPM_REGISTRY_ARTIFACTS;
+    for (String path : List.of(nested + NPMJS_TARBALL, NPMJS_TARBALL, "/artifacts/registry" + NPMJS_TARBALL)) {
       HttpResponse<byte[]> answer = get(path, Map.of());
       assertEquals(200, answer.statusCode(), path);
       assertArrayEquals(isNumber, answer.body(), path);
@@ -223,9 +226,9 @@ class ArtifactsProxyTest {
       assertEquals(200, answer.statusCode(), path);
       assertArrayEquals(angular, answer.body(), path);
     }
-    assertEquals(1, mirror.hits(NPMJS_TARBALL), "one download for every shape");
+    assertEquals(1, registry.hits(NPMJS_TARBALL), "one download for every shape");
     assertEquals(1, registry.hits(HOSTED_TARBALL), "one download for every shape");
-    assertEquals(2, registry.total.get() + mirror.total.get());
+    assertEquals(2, registry.total.get());
 
     // The lockfile paths are as read-only as the rest.
     for (String method : List.of("PUT", "POST", "DELETE")) {
@@ -233,43 +236,42 @@ class ArtifactsProxyTest {
       assertEquals(405, send(method, HOSTED_TARBALL).statusCode(), method);
       assertEquals(405, send(method, nested + HOSTED_TARBALL).statusCode(), method);
     }
-    assertEquals(400, raw("GET", "/npm/npmjs/a/../../../etc/passwd"));
+    assertEquals(400, raw("GET", "/artifacts/npm/npmjs/a/../../../etc/passwd"));
     assertEquals(400, raw("GET", "/artifacts/npm/npm/%2e%2e/x.tgz"));
   }
 
   @Test
   void aLockfilePathShadowsNoPackageOfTheSameName() {
-    String nested = ArtifactsProxy.NPM_REGISTRY;
+    String unified = ArtifactsProxy.NPM_REGISTRY_ARTIFACTS;
     // npmjs packages named npm and artifacts, through the routed registry, stay npmjs reads.
     assertEquals(
-        new ArtifactsProxy.Route("mirror", "/npm/npmjs/npm"), ArtifactsProxy.route(nested + "/npm"));
+        new ArtifactsProxy.Route("registry", "/artifacts/npm/npmjs/npm"),
+        ArtifactsProxy.route(unified + "/npm"));
     assertEquals(
-        new ArtifactsProxy.Route("mirror", "/npm/npmjs/npm/-/npm-11.0.0.tgz"),
-        ArtifactsProxy.route(nested + "/npm/-/npm-11.0.0.tgz"));
+        new ArtifactsProxy.Route("registry", "/artifacts/npm/npmjs/npm/-/npm-11.0.0.tgz"),
+        ArtifactsProxy.route(unified + "/npm/-/npm-11.0.0.tgz"));
     assertEquals(
-        new ArtifactsProxy.Route("mirror", "/npm/npmjs/artifacts/-/artifacts-1.0.0.tgz"),
-        ArtifactsProxy.route(nested + "/artifacts/-/artifacts-1.0.0.tgz"));
+        new ArtifactsProxy.Route("registry", "/artifacts/npm/npmjs/artifacts/-/artifacts-1.0.0.tgz"),
+        ArtifactsProxy.route(unified + "/artifacts/-/artifacts-1.0.0.tgz"));
     // The prefixed routes are what they always were, queries kept.
     assertEquals(
         new ArtifactsProxy.Route("registry", "/artifacts/maven/maven/x.jar?a=b"),
         ArtifactsProxy.route("/artifacts/registry/artifacts/maven/maven/x.jar?a=b"));
     assertEquals(
-        new ArtifactsProxy.Route("mirror", "/npm/npmjs/lodash?write=true"),
-        ArtifactsProxy.route("/npm/npmjs/lodash?write=true"));
+        new ArtifactsProxy.Route("registry", "/artifacts/npm/npmjs/lodash?write=true"),
+        ArtifactsProxy.route("/artifacts/npm/npmjs/lodash?write=true"));
+    assertEquals(null, ArtifactsProxy.route("/artifacts/mirror/npm/npmjs/lodash"));
+    assertEquals(null, ArtifactsProxy.route("/npm/npmjs/lodash"));
     assertEquals(null, ArtifactsProxy.route("/artifacts/elsewhere/x"));
     assertEquals(null, ArtifactsProxy.route("/artifacts/maven/maven/x.jar"));
     assertEquals(null, ArtifactsProxy.route("/npm/other/x"));
 
-    String unified = ArtifactsProxy.NPM_REGISTRY_ARTIFACTS;
     assertEquals(
         new ArtifactsProxy.Route("registry", "/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz"),
         ArtifactsProxy.route(unified + HOSTED_TARBALL));
     assertEquals(
-        new ArtifactsProxy.Route("mirror", NPMJS_TARBALL),
+        new ArtifactsProxy.Route("registry", NPMJS_TARBALL),
         ArtifactsProxy.route(unified + NPMJS_TARBALL));
-    assertEquals(
-        new ArtifactsProxy.Route("registry", "/artifacts/npm/npmjs/npm"),
-        ArtifactsProxy.route(unified + "/npm"));
   }
 
   @Test
@@ -283,19 +285,18 @@ class ArtifactsProxyTest {
                 + "/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz\"}}}}")
             .getBytes(StandardCharsets.UTF_8));
     registry.answer(
-        "/npm/npmjs/lodash",
+        "/artifacts/npm/npmjs/lodash",
         200,
         "application/json",
         ("{\"versions\":{\"4.17.21\":{\"dist\":{\"tarball\":\""
                 + registry.origin()
-                + "/npm/npmjs/lodash/-/lodash-4.17.21.tgz\"}}}}")
+                + "/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz\"}}}}")
             .getBytes(StandardCharsets.UTF_8));
     TokenSource alwaysValid = () -> TOKEN;
     ArtifactsProxy sameOrigin =
         new ArtifactsProxy(
             vertx,
             new ArtifactStore(temp.resolve("same-origin")),
-            registry.origin(),
             registry.origin(),
             null,
             HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build(),
@@ -329,7 +330,9 @@ class ArtifactsProxyTest {
           http.send(
               HttpRequest.newBuilder(
                       URI.create(
-                          "http://127.0.0.1:" + sameOriginPort + "/artifacts/mirror/npm/npmjs/lodash"))
+                          "http://127.0.0.1:"
+                              + sameOriginPort
+                              + "/artifacts/registry/artifacts/npm/npmjs/lodash"))
                   .GET()
                   .build(),
               HttpResponse.BodyHandlers.ofString());
@@ -340,7 +343,7 @@ class ArtifactsProxyTest {
               .contains(
                   "http://127.0.0.1:"
                       + sameOriginPort
-                      + "/artifacts/mirror/npm/npmjs/lodash/-/lodash-4.17.21.tgz"),
+                      + "/artifacts/registry/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz"),
           unscoped.body());
     } finally {
       sameOrigin.stop();
@@ -362,7 +365,7 @@ class ArtifactsProxyTest {
   void thereIsNoWritePathAndNoWayOutOfTheStore() throws Exception {
     for (String method : List.of("PUT", "POST", "DELETE", "PATCH")) {
       assertEquals(405, send(method, "/artifacts/registry" + JAR).statusCode(), method);
-      assertEquals(405, send(method, "/artifacts/mirror/npm/npmjs/lodash").statusCode(), method);
+      assertEquals(405, send(method, "/artifacts/registry/artifacts/npm/npmjs/lodash").statusCode(), method);
     }
     for (String path :
         List.of(
@@ -373,10 +376,10 @@ class ArtifactsProxyTest {
             "/artifacts/registry/a%2Fb/c.jar",
             "/artifacts/registry/a%2fb/c.jar",
             "/artifacts/registry/a\\b/c.jar",
-            "/artifacts/mirror/a%5c..%5cb")) {
+            "/artifacts/registry/a%5c..%5cb")) {
       assertEquals(400, raw("GET", path), path);
     }
-    assertEquals(0, registry.total.get() + mirror.total.get(), "nothing reached an upstream");
+    assertEquals(0, registry.total.get(), "nothing reached an upstream");
     assertEquals(404, raw("GET", "/artifacts/elsewhere/x"));
   }
 
@@ -447,7 +450,7 @@ class ArtifactsProxyTest {
   // --- Go (qits-3308) -----------------------------------------------------------------------------
 
   static final String GO_HOSTED = "/artifacts/go/go";
-  static final String GO_CACHE = "/mirror/go/golang";
+  static final String GO_CACHE = "/artifacts/go/golang";
   /** The platform's Go module prefix in this suite, {@code qits.<d>} for {@code example.org}. */
   static final String GO_PREFIX = "qits.example.org";
   static final String QITS_MODULE = GO_PREFIX + "/demo";
@@ -457,8 +460,8 @@ class ArtifactsProxyTest {
 
   /** The node's GOPROXY as the runner routes a lease: hosted, then the proxy cache, then off. */
   private String nodeGoproxy() {
-    String node = "http://127.0.0.1:" + port + "/artifacts/";
-    return node + "registry" + GO_HOSTED + "," + node + "mirror" + GO_CACHE + ",off";
+    String node = "http://127.0.0.1:" + port + "/artifacts/registry";
+    return node + GO_HOSTED + "," + node + GO_CACHE + ",off";
   }
 
   /** {@code module}'s three version files at {@code version}, under {@code root} of {@code stub}. */
@@ -489,38 +492,38 @@ class ArtifactsProxyTest {
   @Test
   void goVersionFilesAreCachedWhileListLatestAndTheChecksumDatabaseAreForwarded()
       throws Exception {
-    goModule(mirror, GO_CACHE, LIB_MODULE, LIB_VERSION);
+    goModule(registry, GO_CACHE, LIB_MODULE, LIB_VERSION);
     String lib = GO_CACHE + "/" + LIB_MODULE + "/@v/";
-    mirror.answer(lib + "list", 200, "text/plain", "v1.0.0\n".getBytes(StandardCharsets.UTF_8));
-    mirror.answer(
+    registry.answer(lib + "list", 200, "text/plain", "v1.0.0\n".getBytes(StandardCharsets.UTF_8));
+    registry.answer(
         GO_CACHE + "/" + LIB_MODULE + "/@latest",
         200,
         "application/json",
         "{\"Version\":\"v1.0.0\"}".getBytes(StandardCharsets.UTF_8));
     String supported = GO_CACHE + "/sumdb/sum.golang.org/supported";
-    mirror.answer(supported, 200, "text/plain", new byte[0]);
+    registry.answer(supported, 200, "text/plain", new byte[0]);
     String branch = lib + "main.info";
-    mirror.answer(branch, 200, "application/json", "{}".getBytes(StandardCharsets.UTF_8));
+    registry.answer(branch, 200, "application/json", "{}".getBytes(StandardCharsets.UTF_8));
 
     for (int i = 0; i < 2; i++) {
       for (String file : List.of("info", "mod", "zip")) {
         HttpResponse<byte[]> answer =
-            get("/artifacts/mirror" + lib + LIB_VERSION + "." + file, Map.of("Authorization", "Bearer lease"));
+            get("/artifacts/registry" + lib + LIB_VERSION + "." + file, Map.of("Authorization", "Bearer lease"));
         assertEquals(200, answer.statusCode(), file);
       }
-      assertEquals(200, get("/artifacts/mirror" + lib + "list", Map.of()).statusCode());
-      assertEquals(200, get("/artifacts/mirror" + GO_CACHE + "/" + LIB_MODULE + "/@latest", Map.of()).statusCode());
-      assertEquals(200, get("/artifacts/mirror" + supported, Map.of()).statusCode());
-      assertEquals(200, get("/artifacts/mirror" + branch, Map.of()).statusCode());
+      assertEquals(200, get("/artifacts/registry" + lib + "list", Map.of()).statusCode());
+      assertEquals(200, get("/artifacts/registry" + GO_CACHE + "/" + LIB_MODULE + "/@latest", Map.of()).statusCode());
+      assertEquals(200, get("/artifacts/registry" + supported, Map.of()).statusCode());
+      assertEquals(200, get("/artifacts/registry" + branch, Map.of()).statusCode());
     }
     for (String file : List.of("info", "mod", "zip")) {
-      assertEquals(1, mirror.hits(lib + LIB_VERSION + "." + file), file + " is cached");
-      assertEquals(List.of("Bearer " + TOKEN), mirror.authorizations(lib + LIB_VERSION + "." + file));
+      assertEquals(1, registry.hits(lib + LIB_VERSION + "." + file), file + " is cached");
+      assertEquals(List.of("Bearer " + TOKEN), registry.authorizations(lib + LIB_VERSION + "." + file));
     }
-    assertEquals(2, mirror.hits(lib + "list"));
-    assertEquals(2, mirror.hits(GO_CACHE + "/" + LIB_MODULE + "/@latest"));
-    assertEquals(2, mirror.hits(supported));
-    assertEquals(2, mirror.hits(branch), "a query's .info moves, so it is forwarded");
+    assertEquals(2, registry.hits(lib + "list"));
+    assertEquals(2, registry.hits(GO_CACHE + "/" + LIB_MODULE + "/@latest"));
+    assertEquals(2, registry.hits(supported));
+    assertEquals(2, registry.hits(branch), "a query's .info moves, so it is forwarded");
   }
 
   /**
@@ -534,25 +537,23 @@ class ArtifactsProxyTest {
   void theGoCommandReadsThroughTheNodeMirrorAndASecondBuildNeedsNoUpstream() throws Exception {
     org.junit.jupiter.api.Assumptions.assumeTrue(goPresent(), "no go command on this host");
     goModule(registry, GO_HOSTED, QITS_MODULE, QITS_VERSION);
-    goModule(mirror, GO_CACHE, LIB_MODULE, LIB_VERSION);
+    goModule(registry, GO_CACHE, LIB_MODULE, LIB_VERSION);
 
     goDownload(temp.resolve("gopath-1"));
     String qitsFiles = GO_HOSTED + "/" + QITS_MODULE + "/@v/" + QITS_VERSION;
     for (String file : List.of(".info", ".mod", ".zip")) {
       assertEquals(1, registry.hits(qitsFiles + file), "the platform's module is forwarded: " + file);
     }
-    assertEquals(1, mirror.hits(GO_CACHE + "/" + LIB_MODULE + "/@v/" + LIB_VERSION + ".zip"));
-    assertEquals(0, mirror.hits(GO_CACHE + "/" + QITS_MODULE + "/@v/" + QITS_VERSION + ".zip"));
+    assertEquals(1, registry.hits(GO_CACHE + "/" + LIB_MODULE + "/@v/" + LIB_VERSION + ".zip"));
+    assertEquals(0, registry.hits(GO_CACHE + "/" + QITS_MODULE + "/@v/" + QITS_VERSION + ".zip"));
     assertEquals(
         0,
         registry.hitsUnder(GO_HOSTED + "/" + LIB_MODULE + "/"),
         "the platform is never asked about a third-party module");
 
     int registryBefore = registry.total.get();
-    int mirrorBefore = mirror.total.get();
     goDownload(temp.resolve("gopath-2"));
     assertEquals(registryBefore, registry.total.get(), "a warm download asks qits-artifacts nothing");
-    assertEquals(mirrorBefore, mirror.total.get(), "a warm download asks qits-mirror nothing");
   }
 
   /**
@@ -586,8 +587,8 @@ class ArtifactsProxyTest {
     get("/artifacts/registry" + JAR, Map.of());
     assertEquals(1, registry.hits(JAR), "the rest of the registry part is unchanged");
     String proxied = GO_CACHE + "/github.com/!burnt!sushi/toml/@v/list";
-    get("/artifacts/mirror" + proxied, Map.of());
-    assertEquals(1, mirror.hits(proxied), "the proxy path is unchanged");
+    get("/artifacts/registry" + proxied, Map.of());
+    assertEquals(1, registry.hits(proxied), "the proxy path is unchanged");
   }
 
   private void goDownload(Path gopath) throws Exception {

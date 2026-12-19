@@ -5,18 +5,17 @@ platform. Workspaces, desks and agents on a target whose `gitMirror` option is o
 from it instead of crossing the node's link to qits-githost; pushes keep going to githost.
 
 A second part, **artifacts** (qits-3004), makes the same container a read-only pull-through cache
-of package reads — maven, npm and Go from qits-artifacts (`registry.qits.<d>`) and qits-mirror
-(`mirror.qits.<d>`) — for builds, workspaces and CI steps on its node. Each part is switched on by
+of package reads — maven, npm and Go from qits-artifacts (`registry.qits.<d>`) —
+for builds, workspaces and CI steps on its node. Each part is switched on by
 itself (`QITS_MIRROR_NODE_GIT`, `QITS_MIRROR_NODE_ARTIFACTS`); publishing never touches it.
 
 A third part, **images** (qits-3005, "the mirror-mirror"), is a read-only OCI pull-through cache in
-front of the same two hosts for the node's BuildKit, on a listener of its own
+front of the same host for the node's BuildKit, on a listener of its own
 (`QITS_MIRROR_NODE_IMAGES`). Image pushes keep going straight to the registry.
 
 It is a static musl GraalVM native binary, `qits-mirror-node`, shipped as the OCI image
 `registry.qits.<domain>/qits/qits-mirror-node:<version>`, and it shells out to the `git` CLI for
-everything (qits-ci-daemon's `MirrorWorktree` style). Component `qits-mirror`, beside
-qits-mirror-service, which caches npm, maven and OCI centrally; this is the per-node half.
+everything (qits-ci-daemon's `MirrorWorktree` style). Component `qits-mirror`.
 
 ## Why it exists
 
@@ -33,7 +32,7 @@ clones through `git http-backend`.
 qits-system hands the runner, in its ack, a `nodeMirror` extension: `{git: false}`, or `{git: true,
 image, clientId, clientSecret, tokenUrl, githostUrl, eventsUrl, projectsUrl}` with the client
 commissioned for the target (idp kind `node-mirror` → `qits:agent`, no project claim, no refs) — and
-from qits-3005 also `images`, `registryUrl` and `imageMirrorUrl`, the extension being on while
+from qits-3005 also `images` and `registryUrl`, the extension being on while
 any part is. The runner then:
 
 1. starts `qits-system-runner-mirror-<id8>` from `image`, `--network host`, `--restart
@@ -62,8 +61,8 @@ mirror: the workspace's credential helper answers only githost's host.
 The runner routes each part on its own `/ready/<part>`, so an image cache that is not ready never
 takes the git routing down; an images-only mirror leaves the git routing file empty.
 
-With `imageMirror` on, the same container also gets `QITS_MIRROR_NODE_IMAGES=true`, the registry and
-image mirror urls, a second volume `qits-system-runner-mirror-images-<id8>` at
+With `imageMirror` on, the same container also gets `QITS_MIRROR_NODE_IMAGES=true`, the registry
+url, a second volume `qits-system-runner-mirror-images-<id8>` at
 `/var/lib/qits-mirror-node-images`, and `QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS` the **build
 network's** gateway, port `47381` — buildkitd sits on that network and is the cache's only client.
 The builder's toml then puts the cache first in each registry's `mirrors`, the current entry after
@@ -71,12 +70,11 @@ it:
 
 ```
 [registry."registry.qits.<d>"]  mirrors = ["<buildgw>:47381/r"]
-[registry."docker.io"]          mirrors = ["<buildgw>:47381/m/hub", "mirror.qits.<d>/hub"]
-[registry."mirror.qits.<d>"]    mirrors = ["<buildgw>:47381/m"]
+[registry."docker.io"]          mirrors = ["<buildgw>:47381/r/hub", "registry.qits.<d>/hub"]
 [registry."<buildgw>:47381"]    http = true
 ```
 
-(and `quay.io` → `m/quay`, `registry.access.redhat.com` → `m/redhat` like `docker.io`). BuildKit
+(and `quay.io` → `r/quay`, `registry.access.redhat.com` → `r/redhat` like `docker.io`). BuildKit
 gives a mirror pull and resolve capability only, so pushes always go to the origin, and a mirror that
 errors or is down falls through to the next entry: a broken cache degrades to today's path.
 
@@ -131,7 +129,7 @@ On only with `QITS_MIRROR_NODE_ARTIFACTS=true`. The runner then points a node's 
 a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registry/artifacts/maven/maven`.
 
 - **Verbatim forwarding.** `/artifacts/registry/<path>?<query>` is asked as `<REGISTRY_URL>/<path>?<query>`,
-  `/artifacts/mirror/<path>?<query>` as `<MIRROR_URL>/<path>?<query>`, with the commissioned
+  with the commissioned
   `node-mirror` client's bearer (the same `Bearer` git uses). One prefix covers every kind and
   repository under that host. A lease's own `Authorization` header (Maven settings send one) is never
   read: never forwarded, never logged.
@@ -145,7 +143,7 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   anything unrecognised, and every non-200 answer. HEAD is answered from the cache on a hit and
   forwarded otherwise.
 - **Go** (qits-3308): a routed CI lease's `GOPROXY` is
-  `http://<gw>:47380/artifacts/registry/artifacts/go/go,http://<gw>:47380/artifacts/mirror/mirror/go/golang,off`.
+  `http://<gw>:47380/artifacts/registry/artifacts/go/go,http://<gw>:47380/artifacts/registry/artifacts/go/golang,off`.
   go takes a plain `http` proxy without `GOINSECURE` and sends no credential over http, so a lease
   sends none here. go asks the hosted path first for every file and falls through only on 404 or
   410. A 502 (upstream down on a miss) stops go, as it stops Maven and npm.
@@ -170,18 +168,18 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   INFO line `artifacts: the mirror part held … evicted <n> least-recently-read files (<b> bytes)`.
   `registry/` is never trimmed by size, only by the inventory sync; a reset of the option drops the
   volume.
-- **npm packuments**: every `dist.tarball` on `REGISTRY_URL/` or `MIRROR_URL/` in a forwarded JSON
-  200 is rewritten to `http://<the request's Host>/artifacts/registry/` resp. `/artifacts/mirror/`,
+- **npm packuments**: every `dist.tarball` on `REGISTRY_URL/` in a forwarded JSON
+  200 is rewritten to `http://<the request's Host>/artifacts/registry/`,
   the rest of the url kept and `Content-Length` recomputed, so tarballs come through the cache.
   Bodies over 32 MiB are passed through unmodified (two at most are buffered at once).
 - **npm lockfile paths** (qits-3294): `npm ci` fetches every tarball from the lockfile's `resolved`
-  url, which names `registry.qits` or `mirror.qits`; lockfiles keep those names. A routed lease
+  url, which names `registry.qits`; lockfiles keep that name. A routed lease
   sets npm's `replace-registry-host=always`, which moves every such url onto the default registry's
   host — the `@qits` scope's too — and keeps the lockfile's path: older npm swaps only the host
-  (`/npm/npmjs/…`, `/artifacts/npm/…`), npm 11 also puts the path under the registry's own
-  (`/artifacts/mirror/npm/npmjs/npm/npmjs/…`, `/artifacts/mirror/npm/npmjs/artifacts/npm/…`). All
-  four are answered from the upstream the lockfile path names (`/npm/npmjs/…` from `MIRROR_URL`,
-  `/artifacts/npm/…` from `REGISTRY_URL`), under the same store key as the prefixed route, so a
+  (`/artifacts/npm/…`), npm 11 also puts the path under the registry's own path
+  (`/artifacts/registry/artifacts/npm/npmjs/artifacts/npm/…`). Both shapes
+  are answered from `REGISTRY_URL`
+  under the same store key as the prefixed route, so a
   tarball cached by either is served to both. pnpm needs none of it: its lockfile holds no urls.
 - **Upstream down**: a hit is served regardless; a miss or a forwarded path answers `502`. Connect,
   first byte and every idle gap in a body are each bounded by 30 s.
@@ -194,10 +192,9 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
 On only with `QITS_MIRROR_NODE_IMAGES=true`, on its own listener (below).
 
 
-- **Two upstreams by prefix.** `/v2/r/<name>/…` is `<registryUrl>/v2/<name>/…`;
-  `/v2/m/<slug>/<name>/…` is `<imageMirrorUrl>/v2/<slug>/<name>/…`, any slug of `[a-z0-9-]+` (the
-  platform mirror decides which exist: `hub`, `quay`, `redhat`). Names follow the OCI grammar,
-  slashes included.
+- **Single upstream under `/v2/r/`.** `/v2/r/<name>/…` is `<registryUrl>/v2/<name>/…`,
+  serving both hosted repositories and pull-through proxy slugs (`hub`, `quay`, `redhat`).
+  Names follow the OCI grammar, slashes included.
 - **Content-addressed on disk.** Blobs, and manifests asked by digest, live at
   `<imagesDir>/blobs/sha256/<hex>` (a manifest with `<hex>.type` holding its media type), one file per
   digest whichever upstream or name asked for it. Once held they are served from disk with their
@@ -286,7 +283,6 @@ no authentication:
 |---|---|
 | `GET`/`HEAD /v2/`, `/v2` | `200 {}` with `Docker-Distribution-API-Version: registry/2.0` |
 | `GET`/`HEAD /v2/r/<name>/(manifests\|blobs)/<ref>` | the registry's, through the cache |
-| `GET`/`HEAD /v2/m/<slug>/<name>/(manifests\|blobs)/<ref>` | the image mirror's, through the cache |
 | any other method, `…/blobs/uploads/…`, `…/tags/list`, `/v2/_catalog` | `405` with an OCI error body |
 | another prefix under `/v2/` | `404` |
 | a bad name, or a blob ref that is not a sha256 digest | `400` |
@@ -304,12 +300,10 @@ no authentication:
 | `QITS_MIRROR_NODE_EVENTS_URL` | `https://events.qits.<d>` (required while git is on) |
 | `QITS_MIRROR_NODE_PROJECTS_URL` | `https://projects.qits.<d>` (required while git is on; the project listing) |
 | `QITS_MIRROR_NODE_REGISTRY_URL` | `https://registry.qits.<d>` (required while artifacts or images is on; one variable for both parts) |
-| `QITS_MIRROR_NODE_MIRROR_URL` | `https://mirror.qits.<d>` (required while artifacts is on) |
 | `QITS_MIRROR_NODE_GO_MODULE_PREFIX` | the platform's Go module prefix, `qits.<d>` (qits-artifacts' `qits.artifacts.go.internal-module-prefix`); optional, read while artifacts is on; not a module path exits `2` |
 | `QITS_MIRROR_NODE_ARTIFACTS_DIR` | the artifacts cache; `/var/lib/qits-mirror-node-artifacts` (the runner's volume `qits-system-runner-mirror-artifacts-<id8>`) |
 | `QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES` | the artifacts part's `mirror/` cap in bytes; `21474836480` (20 GiB) |
 | `QITS_MIRROR_NODE_IMAGES` | the images part; `false` when unset |
-| `QITS_MIRROR_NODE_IMAGE_MIRROR_URL` | `https://mirror.qits.<d>` (required while images is on) |
 | `QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS` | the image listener's one address; `0.0.0.0` when unset, the runner passes the build network's gateway |
 | `QITS_MIRROR_NODE_IMAGES_PORT` | `47381` when unset |
 | `QITS_MIRROR_NODE_IMAGES_DIR` | the images cache; `/var/lib/qits-mirror-node-images` (the runner's volume `qits-system-runner-mirror-images-<id8>`) |

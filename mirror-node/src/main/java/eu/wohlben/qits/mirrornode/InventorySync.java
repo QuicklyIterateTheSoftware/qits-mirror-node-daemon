@@ -52,9 +52,6 @@ final class InventorySync {
   /** qits-artifacts' OCI manifest and blob digests. */
   static final String ARTIFACTS_DIGESTS = "/artifacts/api/inventory/digests";
 
-  /** qits-mirror's OCI manifest and blob digests. */
-  static final String MIRROR_DIGESTS = "/mirror/api/inventory/digests";
-
   /** Six hours: often enough that a GC'd release leaves nodes within the day. */
   static final Duration DEFAULT_INTERVAL = Duration.ofHours(6);
 
@@ -109,7 +106,6 @@ final class InventorySync {
   private final ArtifactStore artifacts;
   private final String registryUrl;
   private final ImageStore images;
-  private final String imageMirrorUrl;
   private final LongSupplier clock;
 
   private ScheduledExecutorService timer;
@@ -118,7 +114,6 @@ final class InventorySync {
    * @param artifacts the artifacts part's store, null when that part is off
    * @param registryUrl qits-artifacts' origin
    * @param images the image cache, null when that part is off
-   * @param imageMirrorUrl qits-mirror's origin; null when images is off
    * @param clock epoch millis, {@code System::currentTimeMillis} in the binary
    */
   InventorySync(
@@ -126,13 +121,11 @@ final class InventorySync {
       ArtifactStore artifacts,
       String registryUrl,
       ImageStore images,
-      String imageMirrorUrl,
       LongSupplier clock) {
     this.inventory = inventory;
     this.artifacts = artifacts;
     this.registryUrl = registryUrl;
     this.images = images;
-    this.imageMirrorUrl = imageMirrorUrl;
     this.clock = clock;
   }
 

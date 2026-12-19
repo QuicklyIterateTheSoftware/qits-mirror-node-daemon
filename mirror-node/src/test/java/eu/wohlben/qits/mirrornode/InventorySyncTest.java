@@ -119,10 +119,6 @@ class InventorySyncTest {
     serve(InventorySync.ARTIFACTS_DIGESTS, "digests", List.of(digests), 2);
   }
 
-  private void mirrorDigests(String... digests) {
-    serve(InventorySync.MIRROR_DIGESTS, "digests", List.of(digests), 2);
-  }
-
   private InventorySync sync(boolean withArtifacts, ImageStore images) {
     HttpClient http = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
     return new InventorySync(
@@ -130,7 +126,6 @@ class InventorySyncTest {
         withArtifacts ? artifacts : null,
         origin,
         images,
-        origin,
         System::currentTimeMillis);
   }
 
@@ -400,7 +395,6 @@ class InventorySyncTest {
     ImageStore images = openImages();
     // Served since: a read moves its mtime to now, past the read's start.
     registryDigests();
-    mirrorDigests();
     long start = System.currentTimeMillis() - 1;
     images.read(hex('c'));
     InventorySync sync =
@@ -412,7 +406,6 @@ class InventorySyncTest {
             null,
             origin,
             images,
-            origin,
             () -> start);
 
     InventorySync.Outcome outcome = sync.images();
@@ -427,7 +420,6 @@ class InventorySyncTest {
     held(hex('d'), OLD, false);
     ImageStore images = openImages();
     registryDigests();
-    mirrorDigests();
     images.pin(hex('c'));
     // A second fill of a held digest only happens after an operator removed its file; what matters
     // is that a digest with a fill running is not removed under it.
@@ -452,7 +444,6 @@ class InventorySyncTest {
     ImageStore images = openImages();
     files(JAR);
     registryDigests();
-    mirrorDigests();
     InventorySync sync = sync(true, images);
     try {
       // An interval far longer than the test: only the run at start can do it.

@@ -26,15 +26,13 @@ import org.junit.jupiter.api.io.TempDir;
  *   <li>qits-artifacts' {@code listInventoryFiles} ({@code GET /artifacts/api/inventory/files}) for
  *       {@code paths[]} and {@code next}, to drop registry-part files the GC removed;
  *   <li>qits-artifacts' {@code listInventoryDigests} ({@code GET /artifacts/api/inventory/digests})
- *       and qits-mirror's ({@code GET /mirror/api/inventory/digests}) for {@code digests[]} and
- *       {@code next}, to drop images neither holds;
+ *       for {@code digests[]} and {@code next}, to drop images it no longer holds;
  * </ul>
  *
  * qits-artifacts' rows are pacted with the
  * provider {@code qits-artifacts-goservice}; its recordings are qits-artifacts-goservice's golden
- * masters, whose index names the application {@code qits-artifacts}. The pacts are {@code
- * pacts/qits-mirror-node-daemon_qits-artifacts-goservice.json} and {@code
- * pacts/qits-mirror-node-daemon_qits-mirror-service.json}.
+ * masters, whose index names the application {@code qits-artifacts}. The pact is {@code
+ * pacts/qits-mirror-node-daemon_qits-artifacts-goservice.json}.
  *
  * <p>{@code anyLength}: how many entries an inventory holds is no contract either side means to
  * hold. The first page is asked with no query, so the recorded request is exactly what is sent.

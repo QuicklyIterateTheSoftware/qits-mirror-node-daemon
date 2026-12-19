@@ -83,7 +83,6 @@ class ImageCacheEndToEndTest {
                 StandInRegistry.CLIENT_SECRET,
                 System::currentTimeMillis),
             upstream,
-            upstream,
             readiness);
     self[0] = server;
     port =
@@ -252,8 +251,7 @@ class ImageCacheEndToEndTest {
           List.of(
               "/v2/r/qits/app/blobs/" + digest,
               "/v2/r/qits/app/manifests/latest",
-              "/v2/r/qits/app/blobs/uploads/",
-              "/v2/m/hub/library/alpine/manifests/3")) {
+              "/v2/r/qits/app/blobs/uploads/")) {
         HttpResponse<byte[]> refused = send(method, path, Map.of());
         assertEquals(405, refused.statusCode(), method + " " + path);
         assertEquals("UNSUPPORTED", errorCode(refused), method + " " + path);
@@ -268,6 +266,7 @@ class ImageCacheEndToEndTest {
       assertEquals(405, send("GET", path, Map.of()).statusCode(), path);
     }
     assertEquals(404, send("GET", "/v2/x/qits/app/manifests/latest", Map.of()).statusCode());
+    assertEquals(404, send("GET", "/v2/m/hub/library/alpine/manifests/3", Map.of()).statusCode());
     assertEquals(404, send("GET", "/elsewhere", Map.of()).statusCode());
     assertEquals(400, send("GET", "/v2/r/Qits/App/manifests/latest", Map.of()).statusCode());
     assertEquals(400, send("GET", "/v2/r/qits/app/blobs/latest", Map.of()).statusCode());
@@ -289,7 +288,7 @@ class ImageCacheEndToEndTest {
     assertEquals("BLOB_UNKNOWN", errorCode(blob));
     assertTrue(blob.headers().firstValue("WWW-Authenticate").isEmpty(), "no challenge passed on");
     assertEquals(404, send("HEAD", "/v2/r/qits/app/blobs/sha256:" + "b".repeat(64), Map.of()).statusCode());
-    assertEquals(404, send("GET", "/v2/m/hub/library/nothing/manifests/1", Map.of()).statusCode());
+    assertEquals(404, send("GET", "/v2/r/hub/library/nothing/manifests/1", Map.of()).statusCode());
     registry.failWith = 500;
     assertEquals(500, send("GET", "/v2/r/qits/app/manifests/latest", Map.of()).statusCode());
     registry.failWith = 0;
@@ -307,7 +306,7 @@ class ImageCacheEndToEndTest {
   void theImageMirrorIsReachedUnderItsSlugAndARedirectedBlobLosesTheBearer() throws Exception {
     String manifest = "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST + "\"}";
     String digest = registry.manifest("hub/library/alpine", "3.22", OCI_MANIFEST, manifest);
-    HttpResponse<byte[]> got = send("GET", "/v2/m/hub/library/alpine/manifests/3.22", Map.of());
+    HttpResponse<byte[]> got = send("GET", "/v2/r/hub/library/alpine/manifests/3.22", Map.of());
     assertEquals(200, got.statusCode());
     assertEquals(digest, got.headers().firstValue("Docker-Content-Digest").orElseThrow());
     assertEquals(1, registry.count("GET", "/v2/hub/library/alpine/manifests/3.22"));
@@ -318,7 +317,7 @@ class ImageCacheEndToEndTest {
         "hub/library/alpine/blobs/" + layerDigest,
         new StandInRegistry.Item("application/octet-stream", layer, 0, true));
     HttpResponse<byte[]> redirected =
-        send("GET", "/v2/m/hub/library/alpine/blobs/" + layerDigest, Map.of());
+        send("GET", "/v2/r/hub/library/alpine/blobs/" + layerDigest, Map.of());
     assertEquals(200, redirected.statusCode());
     assertArrayEquals(layer, redirected.body());
     assertEquals(List.of("-"), registry.storageAuthorizations, "the bearer stays on its origin");

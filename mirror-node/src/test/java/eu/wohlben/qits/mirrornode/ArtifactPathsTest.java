@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class ArtifactPathsTest {
 
   private static final String M = "/artifacts/maven/maven/eu/wohlben/qits/demo";
-  private static final String C = "/mirror/maven/central/org/apache/commons/commons-lang3";
+  private static final String C = "/artifacts/maven/central/org/apache/commons/commons-lang3";
 
   @Test
   void mavenReleaseFilesAndTheirChecksumsAndSignaturesAreCached() {
@@ -53,17 +53,18 @@ class ArtifactPathsTest {
 
   @Test
   void npmTarballsAreCachedAndPackumentsForwarded() {
-    assertEquals(CACHE, ArtifactPaths.classify("/npm/npmjs/lodash/-/lodash-4.17.21.tgz", false));
+    assertEquals(
+        CACHE, ArtifactPaths.classify("/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz", false));
     assertEquals(
         CACHE, ArtifactPaths.classify("/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz", false));
-    assertEquals(FORWARD, ArtifactPaths.classify("/npm/npmjs/lodash", false));
+    assertEquals(FORWARD, ArtifactPaths.classify("/artifacts/npm/npmjs/lodash", false));
     assertEquals(FORWARD, ArtifactPaths.classify("/artifacts/npm/npm/@qits%2fangular", false));
     assertEquals(FORWARD, ArtifactPaths.classify("/artifacts/npm/npm/@qits/angular", false));
   }
 
   @Test
   void goModuleVersionFilesAreCachedAndListLatestAndSumdbForwarded() {
-    String mod = "/mirror/go/golang/github.com/!burnt!sushi/toml";
+    String mod = "/artifacts/go/golang/github.com/!burnt!sushi/toml";
     assertEquals(CACHE, ArtifactPaths.classify(mod + "/@v/v1.4.0.info", false));
     assertEquals(CACHE, ArtifactPaths.classify(mod + "/@v/v1.4.0.mod", false));
     assertEquals(CACHE, ArtifactPaths.classify(mod + "/@v/v1.4.0.zip", false));
@@ -82,10 +83,10 @@ class ArtifactPathsTest {
     }
     assertEquals(FORWARD, ArtifactPaths.classify(mod + "/@v/v1.4.0.txt", false));
     assertEquals(
-        FORWARD, ArtifactPaths.classify("/mirror/go/golang/sumdb/sum.golang.org/supported", false));
+        FORWARD, ArtifactPaths.classify("/artifacts/go/golang/sumdb/sum.golang.org/supported", false));
     assertEquals(
         FORWARD,
-        ArtifactPaths.classify("/mirror/go/golang/sumdb/sum.golang.org/lookup/x@v1.0.0", false));
+        ArtifactPaths.classify("/artifacts/go/golang/sumdb/sum.golang.org/lookup/x@v1.0.0", false));
   }
 
   @Test
@@ -121,7 +122,7 @@ class ArtifactPathsTest {
     assertNull(ArtifactPaths.refusal(M + "/1.2.3/demo-1.2.3.jar"));
     assertNull(ArtifactPaths.refusal("/artifacts/npm/npm/@qits%2fangular"));
     assertNull(ArtifactPaths.refusal("/artifacts/npm/npm/@qits%2Fangular"));
-    assertNull(ArtifactPaths.refusal("/mirror/go/golang/github.com/!burnt!sushi/toml/@v/list"));
+    assertNull(ArtifactPaths.refusal("/artifacts/go/golang/github.com/!burnt!sushi/toml/@v/list"));
   }
 
   @Test
@@ -129,11 +130,10 @@ class ArtifactPathsTest {
     PackumentRewriter rewriter =
         new PackumentRewriter(
             java.util.Map.of(
-                "https://registry.qits.example.org", "http://10.0.0.1:47380/artifacts/registry",
-                "https://mirror.qits.example.org", "http://10.0.0.1:47380/artifacts/mirror"));
+                "https://registry.qits.example.org", "http://10.0.0.1:47380/artifacts/registry"));
     String body =
         "{\"versions\":{\"1.0.0\":{\"dist\":{\"tarball\":\"https://registry.qits.example.org/artifacts/npm/npm/@qits/a/-/a-1.0.0.tgz\"}},"
-            + "\"2.0.0\":{\"dist\":{\"tarball\" : \"https://mirror.qits.example.org/npm/npmjs/a/-/a-2.0.0.tgz\",\"shasum\":\"ü\"}},"
+            + "\"2.0.0\":{\"dist\":{\"tarball\" : \"https://registry.qits.example.org/artifacts/npm/npmjs/a/-/a-2.0.0.tgz\",\"shasum\":\"ü\"}},"
             + "\"3.0.0\":{\"dist\":{\"tarball\":\"https://elsewhere.example.org/a-3.0.0.tgz\"}}},"
             + "\"homepage\":\"https://registry.qits.example.org/\"}";
     String rewritten =
@@ -142,11 +142,8 @@ class ArtifactPathsTest {
             java.nio.charset.StandardCharsets.UTF_8);
     assertEquals(
         body.replace(
-                "https://registry.qits.example.org/artifacts/npm",
-                "http://10.0.0.1:47380/artifacts/registry/artifacts/npm")
-            .replace(
-                "https://mirror.qits.example.org/npm/",
-                "http://10.0.0.1:47380/artifacts/mirror/npm/"),
+            "https://registry.qits.example.org/artifacts/npm",
+            "http://10.0.0.1:47380/artifacts/registry/artifacts/npm"),
         rewritten);
   }
 
@@ -200,7 +197,6 @@ class ArtifactPathsTest {
   void whatIsNotAHostedModuleLookupIsLeftAlone() {
     for (String path :
         List.of(
-            "/mirror/go/golang/example.com/lib/@v/list",
             "/artifacts/maven/maven/example/lib/1.0/lib-1.0.jar",
             "/artifacts/go/golang/github.com/cenkalti/backoff/v5/@v/v5.0.3.mod",
             "/artifacts/npm/npm/lodash",

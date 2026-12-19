@@ -184,7 +184,7 @@ final class GitHttpServer {
     if (path != null
         && (path.equals("/artifacts")
             || path.startsWith("/artifacts/")
-            || path.startsWith(ArtifactsProxy.NPMJS))) {
+            || path.startsWith(ArtifactsProxy.HOSTED_NPM))) {
       if (artifacts == null) {
         plain(request, 404, "the artifacts part of this mirror is off\n");
       } else {

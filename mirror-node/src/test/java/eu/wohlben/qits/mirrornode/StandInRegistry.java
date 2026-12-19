@@ -24,8 +24,8 @@ import java.util.concurrent.TimeUnit;
  * so a green test proves the bearer did not follow it there.
  *
  * <p>Objects are keyed by their upstream path below {@code /v2/}, {@code <name>/manifests/<ref>} or
- * {@code <name>/blobs/<digest>}, so one stand-in serves the registry ({@code /v2/r/…}) and the image
- * mirror ({@code /v2/m/<slug>/…}, whose names begin with the slug) alike. An object's bytes need not
+ * {@code <name>/blobs/<digest>}, so one stand-in serves the registry ({@code /v2/r/…}) for both
+ * hosted repositories and proxy mirrors (whose names begin with the slug). An object's bytes need not
  * be what its digest says: that is how a test makes an upstream lie.
  */
 final class StandInRegistry implements AutoCloseable {

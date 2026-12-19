@@ -59,7 +59,6 @@ class MirrorNodeSettingsTest {
     env.put("QITS_MIRROR_NODE_GIT", "false");
     env.put("QITS_MIRROR_NODE_IMAGES", "true");
     env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org");
-    env.put("QITS_MIRROR_NODE_IMAGE_MIRROR_URL", "https://mirror.qits.example.org");
     assertEquals(null, MirrorNodeSettings.parse(env::get).githostApiUrl(), "none while git is off");
   }
 
@@ -132,7 +131,6 @@ class MirrorNodeSettingsTest {
     assertFalse(settings.git());
     assertTrue(settings.artifacts());
     assertEquals("https://registry.qits.example.org", settings.registryUrl(), "no trailing slash");
-    assertEquals("https://registry.qits.example.org", settings.mirrorUrl(), "defaults to registryUrl");
     assertEquals(Path.of("/srv/artifacts"), settings.artifactsDir());
     assertEquals(null, settings.githostUrl());
   }
@@ -169,7 +167,6 @@ class MirrorNodeSettingsTest {
     env.put("QITS_MIRROR_NODE_CLIENT_SECRET", "s3cret");
     env.put("QITS_MIRROR_NODE_TOKEN_URL", "https://idp.qits.example.org/idp/token");
     env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org/");
-    env.put("QITS_MIRROR_NODE_IMAGE_MIRROR_URL", "https://mirror.qits.example.org");
     return env;
   }
 
@@ -180,9 +177,7 @@ class MirrorNodeSettingsTest {
     assertFalse(settings.artifacts());
     assertTrue(settings.images());
     assertEquals(null, settings.githostUrl());
-    assertEquals(null, settings.mirrorUrl(), "the artifacts part's mirror url is not needed");
     assertEquals("https://registry.qits.example.org", settings.registryUrl(), "no trailing slash");
-    assertEquals("https://registry.qits.example.org", settings.imageMirrorUrl());
     assertEquals("0.0.0.0", settings.imagesBindAddress());
     assertEquals(47381, settings.imagesPort());
     assertEquals(Path.of("/var/lib/qits-mirror-node-images"), settings.imagesDir());
@@ -197,8 +192,6 @@ class MirrorNodeSettingsTest {
     env.put("QITS_MIRROR_NODE_ARTIFACTS", "true");
     env.put("QITS_MIRROR_NODE_IMAGES", "TRUE");
     env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org");
-    env.put("QITS_MIRROR_NODE_MIRROR_URL", "https://mirror.qits.example.org");
-    env.put("QITS_MIRROR_NODE_IMAGE_MIRROR_URL", "https://mirror.qits.example.org");
     env.put("QITS_MIRROR_NODE_IMAGES_BIND_ADDRESS", "172.31.0.1");
     env.put("QITS_MIRROR_NODE_IMAGES_PORT", "47381");
     env.put("QITS_MIRROR_NODE_IMAGES_DIR", "/srv/images");
@@ -224,7 +217,6 @@ class MirrorNodeSettingsTest {
   void imagesIsOffUnlessSaidOtherwise() throws Exception {
     MirrorNodeSettings settings = MirrorNodeSettings.parse(runnerEnvironment()::get);
     assertFalse(settings.images());
-    assertEquals(null, settings.imageMirrorUrl());
   }
 
   @Test
@@ -262,7 +254,6 @@ class MirrorNodeSettingsTest {
     Map<String, String> env = runnerEnvironment();
     env.put("QITS_MIRROR_NODE_ARTIFACTS", "true");
     env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org");
-    env.put("QITS_MIRROR_NODE_MIRROR_URL", "https://mirror.qits.example.org");
     return env;
   }
 

@@ -137,7 +137,6 @@ final class ArtifactsProxy {
       Vertx vertx,
       ArtifactStore store,
       String registryUrl,
-      String mirrorUrl,
       String goModulePrefix,
       HttpClient http,
       TokenSource bearer,
@@ -146,7 +145,6 @@ final class ArtifactsProxy {
     this.store = store;
     Map<String, String> byPart = new LinkedHashMap<>();
     byPart.put("registry", registryUrl);
-    byPart.put("mirror", mirrorUrl);
     this.upstreams = Map.copyOf(byPart);
     this.goModulePrefix = goModulePrefix;
     this.http = http;
@@ -282,14 +280,8 @@ final class ArtifactsProxy {
   /** Which upstream a request is for, and the path (with its query) asked of it. */
   record Route(String part, String pathAndQuery) {}
 
-  /** qits-mirror's npmjs path: what a lockfile's {@code mirror.qits} tarball urls start with. */
-  static final String NPMJS = "/npm/npmjs/";
-
   /** qits-artifacts' npm repositories: what a lockfile's {@code registry.qits} urls start with. */
   static final String HOSTED_NPM = "/artifacts/npm/";
-
-  /** The node's npm registry for unscoped names, as {@code QITS_NODE_NPM_PROXY_URL} names it. */
-  static final String NPM_REGISTRY = PREFIX + "mirror" + NPMJS.substring(0, NPMJS.length() - 1);
 
   /** The unified node's npm proxy path, when {@code QITS_NPM_PROXY_URL} uses {@code registry}. */
   static final String NPM_REGISTRY_ARTIFACTS = PREFIX + "registry" + HOSTED_NPM + "npmjs";
@@ -313,12 +305,11 @@ final class ArtifactsProxy {
     if (uri == null) {
       return null;
     }
-    for (String reg : List.of(NPM_REGISTRY + "/", NPM_REGISTRY_ARTIFACTS + "/")) {
-      if (uri.startsWith(reg)) {
-        Route nested = lockfile(uri.substring(reg.length() - 1));
-        if (nested != null) {
-          return nested;
-        }
+    String reg = NPM_REGISTRY_ARTIFACTS + "/";
+    if (uri.startsWith(reg)) {
+      Route nested = lockfile(uri.substring(reg.length() - 1));
+      if (nested != null) {
+        return nested;
       }
     }
     Route root = lockfile(uri);
@@ -335,7 +326,7 @@ final class ArtifactsProxy {
     if (partQuery >= 0) {
       part = part.substring(0, partQuery);
     }
-    if (!"registry".equals(part) && !"mirror".equals(part)) {
+    if (!"registry".equals(part)) {
       return null;
     }
     return new Route(part, slash < 0 ? "" : afterPrefix.substring(slash));
@@ -343,9 +334,6 @@ final class ArtifactsProxy {
 
   /** A lockfile's own path: which platform host it names, by its path alone. */
   private static Route lockfile(String pathAndQuery) {
-    if (pathAndQuery.startsWith(NPMJS)) {
-      return new Route("mirror", pathAndQuery);
-    }
     if (pathAndQuery.startsWith(HOSTED_NPM)) {
       return new Route("registry", pathAndQuery);
     }

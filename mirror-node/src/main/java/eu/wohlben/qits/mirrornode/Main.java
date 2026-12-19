@@ -138,7 +138,6 @@ public class Main {
               vertx,
               artifactStore,
               settings.registryUrl(),
-              settings.mirrorUrl(),
               settings.goModulePrefix(),
               ArtifactsProxy.client(),
               bearer,
@@ -200,7 +199,6 @@ public class Main {
               new RegistryUpstream(
                   http, settings.clientId(), settings.clientSecret(), System::currentTimeMillis),
               settings.registryUrl(),
-              settings.imageMirrorUrl(),
               mainListener ? null : imagesReadiness);
       if (!listen(
           images[0].listen(settings.imagesPort(), settings.imagesBindAddress()),
@@ -212,11 +210,10 @@ public class Main {
         return 1;
       }
       LOG.infof(
-          "serving the image cache on %s:%d in front of %s and %s",
+          "serving the image cache on %s:%d in front of %s",
           settings.imagesBindAddress(),
           settings.imagesPort(),
-          settings.registryUrl(),
-          settings.imageMirrorUrl());
+          settings.registryUrl());
     }
 
     // The inventory sync (qits-3020): what the platform GC removed leaves the registry part and the
@@ -229,7 +226,6 @@ public class Main {
               artifactStore,
               settings.registryUrl(),
               imageStore,
-              settings.imageMirrorUrl(),
               System::currentTimeMillis);
       inventory.start(settings.inventoryInterval());
     }

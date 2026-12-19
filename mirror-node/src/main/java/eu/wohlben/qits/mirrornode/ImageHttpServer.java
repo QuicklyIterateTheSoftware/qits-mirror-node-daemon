@@ -39,14 +39,12 @@ import org.jboss.logging.Logger;
  * of the platform registry and the platform image mirror, for the node's buildkitd. On a Vert.x
  * {@link HttpServer} of its own, beside {@link GitHttpServer}, on the build network's gateway.
  *
- * <p><b>Two upstreams, told apart by a path prefix</b>, because BuildKit's {@code mirrors} entries
- * may carry a path and that is the only thing a mirror entry can say:
+ * <p><b>One upstream under {@code /v2/r/}:</b>
  *
  * <ul>
- *   <li>{@code /v2/r/<name>/(manifests|blobs)/<ref>} → {@code <registryUrl>/v2/<name>/…}
- *   <li>{@code /v2/m/<slug>/<name>/(manifests|blobs)/<ref>} → {@code
- *       <imageMirrorUrl>/v2/<slug>/<name>/…}, any slug: the platform mirror decides which exist
- *       ({@code hub}, {@code quay}, {@code redhat} today), and an unknown one is its 404 to answer
+ *   <li>{@code /v2/r/<name>/(manifests|blobs)/<ref>} → {@code <registryUrl>/v2/<name>/…} (covering
+ *       both hosted repositories and pull-through proxy slugs such as {@code hub}, {@code quay},
+ *       {@code redhat}).
  * </ul>
  *
  * <p><b>There is no write path.</b> {@code GET} and {@code HEAD} of a manifest or a blob, and of
@@ -108,8 +106,6 @@ final class ImageHttpServer {
 
   private static final Pattern REGISTRY_PATH =
       Pattern.compile("^/v2/r/(.+)/(manifests|blobs)/([^/]+)$");
-  private static final Pattern MIRROR_PATH =
-      Pattern.compile("^/v2/m/([a-z0-9-]+)/(.+)/(manifests|blobs)/([^/]+)$");
   private static final Pattern WRITE_OR_LISTING =
       Pattern.compile("^/v2/(?:_catalog|.+/blobs/uploads(?:/.*)?|.+/tags/list)$");
 
@@ -127,7 +123,6 @@ final class ImageHttpServer {
   private final ImageStore store;
   private final RegistryUpstream upstream;
   private final String registryUrl;
-  private final String imageMirrorUrl;
   /** This part's readiness when this listener answers the doors (images alone), else null. */
   private final GitHttpServer.Readiness doors;
   private final ExecutorService workers =
@@ -146,13 +141,11 @@ final class ImageHttpServer {
       ImageStore store,
       RegistryUpstream upstream,
       String registryUrl,
-      String imageMirrorUrl,
       GitHttpServer.Readiness doors) {
     this.vertx = vertx;
     this.store = store;
     this.upstream = upstream;
     this.registryUrl = registryUrl;
-    this.imageMirrorUrl = imageMirrorUrl;
     this.doors = doors;
   }
 
@@ -221,25 +214,16 @@ final class ImageHttpServer {
     }
     Target target;
     Matcher registry = REGISTRY_PATH.matcher(path);
-    Matcher mirror = MIRROR_PATH.matcher(path);
     if (registry.matches()) {
       target = target(registryUrl, registry.group(1), registry.group(2), registry.group(3));
     } else if (path.startsWith("/v2/r/")) {
       error(request, 404, "NAME_UNKNOWN", "not a manifest or blob path");
       return;
-    } else if (mirror.matches()) {
-      // Temporary cutover alias: forward /v2/m/<slug>/... to the unified registry upstream.
-      target =
-          target(
-              registryUrl,
-              mirror.group(1) + "/" + mirror.group(2),
-              mirror.group(3),
-              mirror.group(4));
     } else {
-      error(request, 404, "NAME_UNKNOWN", "this cache serves /v2/r/ and /v2/m/<slug>/ only");
+      error(request, 404, "NAME_UNKNOWN", "this cache serves /v2/r/ only");
       return;
     }
-    String nameOnly = registry.matches() ? registry.group(1) : mirror.group(2);
+    String nameOnly = registry.group(1);
     if (!NAME.matcher(nameOnly).matches()) {
       error(request, 400, "NAME_INVALID", "not a repository name: " + nameOnly);
       return;

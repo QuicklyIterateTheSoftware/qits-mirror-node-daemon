@@ -35,7 +35,6 @@ import java.util.function.Function;
  * @param dataDir where the bare mirrors live, {@code <dataDir>/<projectId>/<repoName>.git}
  * @param registryUrl qits-artifacts' origin, {@code https://registry.qits.<d>}, shared by the
  *     artifacts part and the images part ({@code /v2/r/}); null when both are off
- * @param mirrorUrl qits-mirror's origin, {@code https://mirror.qits.<d>}; null when artifacts is off
  * @param goModulePrefix the platform's Go module prefix, {@code qits.<d>}, as qits-artifacts' {@code
  *     qits.artifacts.go.internal-module-prefix} names it (qits-3357): a hosted Go lookup for any
  *     other module is answered 404 by the node. Optional and never derived from a host name: null
@@ -44,9 +43,6 @@ import java.util.function.Function;
  * @param artifactsMirrorMaxBytes the artifacts part's {@code mirror/} cap ({@code
  *     QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES}, qits-3672): over it the least-recently-read
  *     third-party files are evicted down to 90 % of it
- * @param imageMirrorUrl qits-mirror's origin for images, {@code https://mirror.qits.<d>}, behind
- *     {@code /v2/m/<slug>/}; null when images is off. Its own variable rather than {@code MIRROR_URL}:
- *     the runner's images contract names it, and each part stays switchable alone
  * @param imagesDir where cached blobs and manifests live, a volume of its own so either part resets
  *     alone
  * @param imagesMaxBytes the image cache's size above which the least-recently-read are evicted
@@ -78,11 +74,9 @@ public record MirrorNodeSettings(
     String projectsUrl,
     Path dataDir,
     String registryUrl,
-    String mirrorUrl,
     String goModulePrefix,
     Path artifactsDir,
     long artifactsMirrorMaxBytes,
-    String imageMirrorUrl,
     Path imagesDir,
     long imagesMaxBytes,
     String bindAddress,
@@ -107,12 +101,10 @@ public record MirrorNodeSettings(
   public static final String GIT = PREFIX + "GIT";
   public static final String ARTIFACTS = PREFIX + "ARTIFACTS";
   public static final String REGISTRY_URL = PREFIX + "REGISTRY_URL";
-  public static final String MIRROR_URL = PREFIX + "MIRROR_URL";
   public static final String ARTIFACTS_DIR = PREFIX + "ARTIFACTS_DIR";
   public static final String GO_MODULE_PREFIX = PREFIX + "GO_MODULE_PREFIX";
   public static final String ARTIFACTS_MIRROR_MAX_BYTES = PREFIX + "ARTIFACTS_MIRROR_MAX_BYTES";
   public static final String IMAGES = PREFIX + "IMAGES";
-  public static final String IMAGE_MIRROR_URL = PREFIX + "IMAGE_MIRROR_URL";
   public static final String IMAGES_DIR = PREFIX + "IMAGES_DIR";
   public static final String IMAGES_MAX_BYTES = PREFIX + "IMAGES_MAX_BYTES";
   public static final String IMAGES_BIND_ADDRESS = PREFIX + "IMAGES_BIND_ADDRESS";
@@ -180,8 +172,6 @@ public record MirrorNodeSettings(
     String eventsUrl = git ? required(env, EVENTS_URL, missing) : null;
     String projectsUrl = git ? required(env, PROJECTS_URL, missing) : null;
     String registryUrl = artifacts || images ? required(env, REGISTRY_URL, missing) : null;
-    String mirrorUrl = artifacts ? optional(env, MIRROR_URL) : null;
-    String imageMirrorUrl = images ? optional(env, IMAGE_MIRROR_URL) : null;
     if (!missing.isEmpty()) {
       throw new Invalid("the environment does not set " + String.join(", ", missing));
     }
@@ -202,14 +192,6 @@ public record MirrorNodeSettings(
           PORT + " and " + IMAGES_PORT + " are both " + port + " on overlapping addresses");
     }
     String resolvedRegistry = registryUrl != null ? url(REGISTRY_URL, registryUrl) : null;
-    String resolvedMirror = resolvedRegistry;
-    if (artifacts && mirrorUrl != null) {
-      url(MIRROR_URL, mirrorUrl);
-    }
-    String resolvedImageMirror = resolvedRegistry;
-    if (images && imageMirrorUrl != null) {
-      url(IMAGE_MIRROR_URL, imageMirrorUrl);
-    }
     return new MirrorNodeSettings(
         clientId,
         clientSecret,
@@ -223,11 +205,9 @@ public record MirrorNodeSettings(
         git ? url(PROJECTS_URL, projectsUrl) : null,
         Path.of(dataDir == null ? DEFAULT_DATA_DIR : dataDir),
         resolvedRegistry,
-        artifacts ? resolvedMirror : null,
         goModulePrefix,
         Path.of(artifactsDir == null ? DEFAULT_ARTIFACTS_DIR : artifactsDir),
         positiveLong(env, ARTIFACTS_MIRROR_MAX_BYTES, DEFAULT_ARTIFACTS_MIRROR_MAX_BYTES),
-        images ? resolvedImageMirror : null,
         Path.of(imagesDir == null ? DEFAULT_IMAGES_DIR : imagesDir),
         positiveLong(env, IMAGES_MAX_BYTES, DEFAULT_IMAGES_MAX_BYTES),
         bindAddress,
@@ -431,16 +411,12 @@ public record MirrorNodeSettings(
         + dataDir
         + ", registryUrl="
         + registryUrl
-        + ", mirrorUrl="
-        + mirrorUrl
         + ", goModulePrefix="
         + goModulePrefix
         + ", artifactsDir="
         + artifactsDir
         + ", artifactsMirrorMaxBytes="
         + artifactsMirrorMaxBytes
-        + ", imageMirrorUrl="
-        + imageMirrorUrl
         + ", imagesDir="
         + imagesDir
         + ", imagesMaxBytes="
