@@ -15,7 +15,7 @@
          every <version> here to the tag it cuts, and the image is pushed under that tag. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-mirror-node</artifactId>
-    <version>2026.1219.10120</version>
+    <version>2026.1219.133946</version>
     <packaging>pom</packaging>
 
     <modules>
