@@ -275,7 +275,7 @@ final class ArtifactsProxy {
     Context context = vertx.getOrCreateContext();
     String host = host(request);
     Map<String, String> headers = forwardedHeaders(request);
-    Forward forward = new Forward(request, context, upstream, headers, host);
+    Forward forward = new Forward(request, context, part, upstream, headers, host);
     workers.execute(forward::run);
   }
 
@@ -291,6 +291,9 @@ final class ArtifactsProxy {
   /** The node's npm registry for unscoped names, as {@code QITS_NODE_NPM_PROXY_URL} names it. */
   static final String NPM_REGISTRY = PREFIX + "mirror" + NPMJS.substring(0, NPMJS.length() - 1);
 
+  /** The unified node's npm proxy path, when {@code QITS_NPM_PROXY_URL} uses {@code registry}. */
+  static final String NPM_REGISTRY_ARTIFACTS = PREFIX + "registry" + HOSTED_NPM + "npmjs";
+
   /**
    * The upstream and path a request URI names, or null for none.
    *
@@ -301,7 +304,8 @@ final class ArtifactsProxy {
    * DEFAULT registry's host — {@code @qits} tarballs included — keeping the lockfile's path. Older
    * npm swaps the host alone ({@code /npm/npmjs/…}, {@code /artifacts/npm/…} at the root); npm 11
    * puts the path under the registry's own path besides ({@code /artifacts/mirror/npm/npmjs/npm/
-   * npmjs/…}, {@code /artifacts/mirror/npm/npmjs/artifacts/npm/…}). Both shapes are answered, from
+   * npmjs/…}, {@code /artifacts/mirror/npm/npmjs/artifacts/npm/…}, or under {@code
+   * /artifacts/registry/artifacts/npm/npmjs/…}). Both shapes are answered, from
    * the upstream the path names and under the same store key as the prefixed route. Neither shape
    * is a url npmjs or qits-artifacts serves under that registry path, so nothing else is shadowed.
    */
@@ -309,10 +313,12 @@ final class ArtifactsProxy {
     if (uri == null) {
       return null;
     }
-    if (uri.startsWith(NPM_REGISTRY + "/")) {
-      Route nested = lockfile(uri.substring(NPM_REGISTRY.length()));
-      if (nested != null) {
-        return nested;
+    for (String reg : List.of(NPM_REGISTRY + "/", NPM_REGISTRY_ARTIFACTS + "/")) {
+      if (uri.startsWith(reg)) {
+        Route nested = lockfile(uri.substring(reg.length() - 1));
+        if (nested != null) {
+          return nested;
+        }
       }
     }
     Route root = lockfile(uri);
@@ -433,6 +439,7 @@ final class ArtifactsProxy {
                             new Forward(
                                     request,
                                     context,
+                                    part,
                                     upstream,
                                     forwardedHeaders(request),
                                     host(request))
@@ -583,6 +590,7 @@ final class ArtifactsProxy {
     private final HttpServerRequest request;
     private final HttpServerResponse response;
     private final Context context;
+    private final String part;
     private final URI upstream;
     private final Map<String, String> headers;
     private final String host;
@@ -592,12 +600,14 @@ final class ArtifactsProxy {
     Forward(
         HttpServerRequest request,
         Context context,
+        String part,
         URI upstream,
         Map<String, String> headers,
         String host) {
       this.request = request;
       this.response = request.response();
       this.context = context;
+      this.part = part;
       this.upstream = upstream;
       this.headers = headers;
       this.host = host;
@@ -649,7 +659,7 @@ final class ArtifactsProxy {
             try {
               byte[] whole = in.readNBytes(MAX_REWRITE + 1);
               if (whole.length <= MAX_REWRITE) {
-                byte[] rewritten = rewriter(host).rewrite(whole);
+                byte[] rewritten = rewriter(host, part).rewrite(whole);
                 kept.put("Content-Length", Integer.toString(rewritten.length));
                 Buffer all = Buffer.buffer(rewritten);
                 onContextAndWait(
@@ -790,9 +800,18 @@ final class ArtifactsProxy {
     return authority.port() > 0 ? authority.host() + ":" + authority.port() : authority.host();
   }
 
-  private PackumentRewriter rewriter(String host) {
+  private PackumentRewriter rewriter(String host, String preferredPart) {
     Map<String, String> local = new LinkedHashMap<>();
-    upstreams.forEach((part, origin) -> local.put(origin, "http://" + host + PREFIX + part));
+    upstreams.forEach(
+        (p, origin) -> {
+          if (!p.equals(preferredPart)) {
+            local.put(origin, "http://" + host + PREFIX + p);
+          }
+        });
+    String preferredOrigin = upstreams.get(preferredPart);
+    if (preferredOrigin != null) {
+      local.put(preferredOrigin, "http://" + host + PREFIX + preferredPart);
+    }
     return new PackumentRewriter(local);
   }
 

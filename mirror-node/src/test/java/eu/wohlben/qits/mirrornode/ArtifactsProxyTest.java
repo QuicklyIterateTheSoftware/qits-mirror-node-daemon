@@ -259,6 +259,93 @@ class ArtifactsProxyTest {
     assertEquals(null, ArtifactsProxy.route("/artifacts/elsewhere/x"));
     assertEquals(null, ArtifactsProxy.route("/artifacts/maven/maven/x.jar"));
     assertEquals(null, ArtifactsProxy.route("/npm/other/x"));
+
+    String unified = ArtifactsProxy.NPM_REGISTRY_ARTIFACTS;
+    assertEquals(
+        new ArtifactsProxy.Route("registry", "/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz"),
+        ArtifactsProxy.route(unified + HOSTED_TARBALL));
+    assertEquals(
+        new ArtifactsProxy.Route("mirror", NPMJS_TARBALL),
+        ArtifactsProxy.route(unified + NPMJS_TARBALL));
+    assertEquals(
+        new ArtifactsProxy.Route("registry", "/artifacts/npm/npmjs/npm"),
+        ArtifactsProxy.route(unified + "/npm"));
+  }
+
+  @Test
+  void sameOriginUpstreamsRewritePackumentsToTheRequestedPart() throws Exception {
+    registry.answer(
+        "/artifacts/npm/npm/@qits%2fangular",
+        200,
+        "application/vnd.npm.install-v1+json",
+        ("{\"versions\":{\"1.0.0\":{\"dist\":{\"tarball\":\""
+                + registry.origin()
+                + "/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz\"}}}}")
+            .getBytes(StandardCharsets.UTF_8));
+    registry.answer(
+        "/npm/npmjs/lodash",
+        200,
+        "application/json",
+        ("{\"versions\":{\"4.17.21\":{\"dist\":{\"tarball\":\""
+                + registry.origin()
+                + "/npm/npmjs/lodash/-/lodash-4.17.21.tgz\"}}}}")
+            .getBytes(StandardCharsets.UTF_8));
+    TokenSource alwaysValid = () -> TOKEN;
+    ArtifactsProxy sameOrigin =
+        new ArtifactsProxy(
+            vertx,
+            new ArtifactStore(temp.resolve("same-origin")),
+            registry.origin(),
+            registry.origin(),
+            null,
+            HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build(),
+            alwaysValid,
+            Duration.ofSeconds(5));
+    GitHttpServer sameOriginServer =
+        new GitHttpServer(vertx, temp.resolve("same-origin-data"), null, null, sameOrigin, null);
+    int sameOriginPort = listen(sameOriginServer);
+    try {
+      HttpResponse<String> scoped =
+          http.send(
+              HttpRequest.newBuilder(
+                      URI.create(
+                          "http://127.0.0.1:"
+                              + sameOriginPort
+                              + "/artifacts/registry/artifacts/npm/npm/@qits%2fangular"))
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, scoped.statusCode());
+      assertTrue(
+          scoped
+              .body()
+              .contains(
+                  "http://127.0.0.1:"
+                      + sameOriginPort
+                      + "/artifacts/registry/artifacts/npm/npm/@qits/angular/-/angular-1.0.0.tgz"),
+          scoped.body());
+
+      HttpResponse<String> unscoped =
+          http.send(
+              HttpRequest.newBuilder(
+                      URI.create(
+                          "http://127.0.0.1:" + sameOriginPort + "/artifacts/mirror/npm/npmjs/lodash"))
+                  .GET()
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertEquals(200, unscoped.statusCode());
+      assertTrue(
+          unscoped
+              .body()
+              .contains(
+                  "http://127.0.0.1:"
+                      + sameOriginPort
+                      + "/artifacts/mirror/npm/npmjs/lodash/-/lodash-4.17.21.tgz"),
+          unscoped.body());
+    } finally {
+      sameOrigin.stop();
+      sameOriginServer.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
   }
 
   @Test
