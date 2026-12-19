@@ -40,13 +40,13 @@
         <!-- The consumer pact against the githost (test scope, qits-3387): the platform's shared
              golden-master reader, which brings pact-jvm, and what the githost answers in each
              provider state. Exact pins; qits-maintenance bumps them. -->
-        <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
+        <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
         <qits.githost-golden-masters.version>2026.1217.92235</qits.githost-golden-masters.version>
         <!-- The inventory sync's two upstreams (qits-3020): qits-artifacts-goservice's recordings
              (its index names the application qits-artifacts; it verifies the pacts of the provider
              qits-artifacts-goservice) and qits-mirror's. The first versions recording the inventory
              operations. -->
-        <qits.artifacts-goservice-golden-masters.version>2026.1218.184927</qits.artifacts-goservice-golden-masters.version>
+        <qits.artifacts-goservice-golden-masters.version>2026.1219.135313</qits.artifacts-goservice-golden-masters.version>
         <qits.mirror-golden-masters.version>2026.1218.200527</qits.mirror-golden-masters.version>
 
         <!-- Where the platform publishes it. Overridden by CI (-Dqits.maven.repository.url); the
