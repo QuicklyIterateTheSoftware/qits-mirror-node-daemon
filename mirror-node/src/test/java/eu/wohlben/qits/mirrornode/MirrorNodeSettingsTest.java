@@ -124,17 +124,15 @@ class MirrorNodeSettingsTest {
     env.put("QITS_MIRROR_NODE_ARTIFACTS", "TRUE");
     var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
     assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_REGISTRY_URL"), refused.getMessage());
-    assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_MIRROR_URL"), refused.getMessage());
     assertFalse(refused.getMessage().contains("GITHOST"), refused.getMessage());
 
     env.put("QITS_MIRROR_NODE_REGISTRY_URL", "https://registry.qits.example.org/");
-    env.put("QITS_MIRROR_NODE_MIRROR_URL", "https://mirror.qits.example.org");
     env.put("QITS_MIRROR_NODE_ARTIFACTS_DIR", "/srv/artifacts");
     MirrorNodeSettings settings = MirrorNodeSettings.parse(env::get);
     assertFalse(settings.git());
     assertTrue(settings.artifacts());
     assertEquals("https://registry.qits.example.org", settings.registryUrl(), "no trailing slash");
-    assertEquals("https://mirror.qits.example.org", settings.mirrorUrl());
+    assertEquals("https://registry.qits.example.org", settings.mirrorUrl(), "defaults to registryUrl");
     assertEquals(Path.of("/srv/artifacts"), settings.artifactsDir());
     assertEquals(null, settings.githostUrl());
   }
@@ -147,7 +145,7 @@ class MirrorNodeSettingsTest {
     env.remove("QITS_MIRROR_NODE_TOKEN_URL");
     var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
     for (String name :
-        new String[] {"PROJECTS_URL", "TOKEN_URL", "REGISTRY_URL", "MIRROR_URL"}) {
+        new String[] {"PROJECTS_URL", "TOKEN_URL", "REGISTRY_URL"}) {
       assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_" + name), refused.getMessage());
     }
   }
@@ -184,7 +182,7 @@ class MirrorNodeSettingsTest {
     assertEquals(null, settings.githostUrl());
     assertEquals(null, settings.mirrorUrl(), "the artifacts part's mirror url is not needed");
     assertEquals("https://registry.qits.example.org", settings.registryUrl(), "no trailing slash");
-    assertEquals("https://mirror.qits.example.org", settings.imageMirrorUrl());
+    assertEquals("https://registry.qits.example.org", settings.imageMirrorUrl());
     assertEquals("0.0.0.0", settings.imagesBindAddress());
     assertEquals(47381, settings.imagesPort());
     assertEquals(Path.of("/var/lib/qits-mirror-node-images"), settings.imagesDir());
@@ -218,10 +216,8 @@ class MirrorNodeSettingsTest {
     assertEquals(2097152L, settings.artifactsMirrorMaxBytes());
 
     env.remove("QITS_MIRROR_NODE_GITHOST_URL");
-    env.remove("QITS_MIRROR_NODE_IMAGE_MIRROR_URL");
     var refused = assertThrows(MirrorNodeSettings.Invalid.class, () -> MirrorNodeSettings.parse(env::get));
     assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_GITHOST_URL"), refused.getMessage());
-    assertTrue(refused.getMessage().contains("QITS_MIRROR_NODE_IMAGE_MIRROR_URL"), refused.getMessage());
   }
 
   @Test

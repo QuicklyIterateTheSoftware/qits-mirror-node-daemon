@@ -52,4 +52,3 @@ contracts:
   pacts:
     qits-githost-goservice: { packages: [maven] }
     qits-artifacts-goservice: { packages: [maven] }
-    qits-mirror-service: { packages: [maven] }

@@ -180,8 +180,8 @@ public record MirrorNodeSettings(
     String eventsUrl = git ? required(env, EVENTS_URL, missing) : null;
     String projectsUrl = git ? required(env, PROJECTS_URL, missing) : null;
     String registryUrl = artifacts || images ? required(env, REGISTRY_URL, missing) : null;
-    String mirrorUrl = artifacts ? required(env, MIRROR_URL, missing) : null;
-    String imageMirrorUrl = images ? required(env, IMAGE_MIRROR_URL, missing) : null;
+    String mirrorUrl = artifacts ? optional(env, MIRROR_URL) : null;
+    String imageMirrorUrl = images ? optional(env, IMAGE_MIRROR_URL) : null;
     if (!missing.isEmpty()) {
       throw new Invalid("the environment does not set " + String.join(", ", missing));
     }
@@ -201,6 +201,15 @@ public record MirrorNodeSettings(
       throw new Invalid(
           PORT + " and " + IMAGES_PORT + " are both " + port + " on overlapping addresses");
     }
+    String resolvedRegistry = registryUrl != null ? url(REGISTRY_URL, registryUrl) : null;
+    String resolvedMirror = resolvedRegistry;
+    if (artifacts && mirrorUrl != null) {
+      url(MIRROR_URL, mirrorUrl);
+    }
+    String resolvedImageMirror = resolvedRegistry;
+    if (images && imageMirrorUrl != null) {
+      url(IMAGE_MIRROR_URL, imageMirrorUrl);
+    }
     return new MirrorNodeSettings(
         clientId,
         clientSecret,
@@ -213,12 +222,12 @@ public record MirrorNodeSettings(
         git ? url(EVENTS_URL, eventsUrl) : null,
         git ? url(PROJECTS_URL, projectsUrl) : null,
         Path.of(dataDir == null ? DEFAULT_DATA_DIR : dataDir),
-        registryUrl != null ? url(REGISTRY_URL, registryUrl) : null,
-        artifacts ? url(MIRROR_URL, mirrorUrl) : null,
+        resolvedRegistry,
+        artifacts ? resolvedMirror : null,
         goModulePrefix,
         Path.of(artifactsDir == null ? DEFAULT_ARTIFACTS_DIR : artifactsDir),
         positiveLong(env, ARTIFACTS_MIRROR_MAX_BYTES, DEFAULT_ARTIFACTS_MIRROR_MAX_BYTES),
-        images ? url(IMAGE_MIRROR_URL, imageMirrorUrl) : null,
+        images ? resolvedImageMirror : null,
         Path.of(imagesDir == null ? DEFAULT_IMAGES_DIR : imagesDir),
         positiveLong(env, IMAGES_MAX_BYTES, DEFAULT_IMAGES_MAX_BYTES),
         bindAddress,

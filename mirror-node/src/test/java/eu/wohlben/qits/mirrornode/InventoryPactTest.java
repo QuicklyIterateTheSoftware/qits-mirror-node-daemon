@@ -45,11 +45,8 @@ class InventoryPactTest {
 
   static final GoldenMasters ARTIFACTS = GoldenMasters.of("qits-artifacts-goservice", "qits-artifacts");
 
-  static final GoldenMasters MIRROR = GoldenMasters.of("qits-mirror-service", "qits-mirror");
-
   static final String FILES_STATE = "stored files a node mirror may cache";
   static final String DIGESTS_STATE = "image digests a node mirror may cache";
-  static final String MIRROR_STATE = "a mirror holding one cached image";
 
   static final Trigger SYNC =
       Trigger.of("call", "call", "InventorySync: at start and every QITS_MIRROR_NODE_INVENTORY_INTERVAL");
@@ -64,15 +61,8 @@ class InventoryPactTest {
           .consumes("digests[]", "next")
           .anyLength("digests");
 
-  static final GoldenInteraction MIRROR_DIGESTS =
-      GoldenInteraction.of(SYNC, MIRROR_STATE, "listInventoryDigests")
-          .consumes("digests[]", "next")
-          .anyLength("digests");
-
   static final ConsumerPact ARTIFACTS_PACT =
       ConsumerPact.of(CONSUMER, ARTIFACTS, FILES, DIGESTS);
-
-  static final ConsumerPact MIRROR_PACT = ConsumerPact.of(CONSUMER, MIRROR, MIRROR_DIGESTS);
 
   @TempDir Path temp;
 
@@ -114,29 +104,13 @@ class InventoryPactTest {
   }
 
   @Test
-  void theMirrorsDigestsAreReadToTheEnd() {
-    MIRROR_PACT.run(
-        MIRROR_DIGESTS,
-        (url, recorded) -> {
-          Inventory.Read read = inventory().read(url + InventorySync.MIRROR_DIGESTS, "digests");
-          Inventory.Complete complete = assertInstanceOf(Inventory.Complete.class, read);
-          String first =
-              MIRROR.json(MIRROR_STATE, MIRROR_DIGESTS.operationId()).path("digests").path(0).asText();
-          assertEquals(Set.of(first), complete.entries());
-        });
-  }
-
-  @Test
   void theCommittedPactsAreWhatTheRowsWrite() {
     ARTIFACTS_PACT.compareOrWritePactFile();
-    MIRROR_PACT.compareOrWritePactFile();
   }
 
   @Test
   void everyInteractionCarriesBothReferences() {
     ARTIFACTS_PACT.assertEveryInteractionCarriesBothReferences();
-    MIRROR_PACT.assertEveryInteractionCarriesBothReferences();
     assertEquals(2, ARTIFACTS_PACT.recorded().size(), "every row is recorded: " + ARTIFACTS_PACT.unrecorded());
-    assertEquals(1, MIRROR_PACT.recorded().size(), "every row is recorded: " + MIRROR_PACT.unrecorded());
   }
 }

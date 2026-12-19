@@ -265,7 +265,7 @@ final class InventorySync {
     return paths;
   }
 
-  /** The image cache against both digest inventories. */
+  /** The image cache against qits-artifacts' single digest inventory. */
   Outcome images() {
     String kind = "images";
     long started = clock.getAsLong();
@@ -274,18 +274,13 @@ final class InventorySync {
       return Outcome.incomplete(
           kind, "qits-artifacts' digests: " + ((Inventory.Incomplete) registry).reason());
     }
-    Inventory.Read mirror = inventory.read(imageMirrorUrl + MIRROR_DIGESTS, "digests");
-    if (!(mirror instanceof Inventory.Complete fromMirror)) {
-      return Outcome.incomplete(
-          kind, "qits-mirror's digests: " + ((Inventory.Incomplete) mirror).reason());
-    }
     int kept = 0;
     int deleted = 0;
     int young = 0;
     int busy = 0;
     for (String hex : images.heldDigests()) {
       String digest = "sha256:" + hex;
-      if (fromRegistry.entries().contains(digest) || fromMirror.entries().contains(digest)) {
+      if (fromRegistry.entries().contains(digest)) {
         kept++;
         continue;
       }

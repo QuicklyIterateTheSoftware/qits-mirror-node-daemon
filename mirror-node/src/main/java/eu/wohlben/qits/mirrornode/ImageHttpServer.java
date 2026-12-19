@@ -228,9 +228,10 @@ final class ImageHttpServer {
       error(request, 404, "NAME_UNKNOWN", "not a manifest or blob path");
       return;
     } else if (mirror.matches()) {
+      // Temporary cutover alias: forward /v2/m/<slug>/... to the unified registry upstream.
       target =
           target(
-              imageMirrorUrl,
+              registryUrl,
               mirror.group(1) + "/" + mirror.group(2),
               mirror.group(3),
               mirror.group(4));

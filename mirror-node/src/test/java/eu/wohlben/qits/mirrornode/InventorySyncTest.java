@@ -354,22 +354,19 @@ class InventorySyncTest {
   // --- the images --------------------------------------------------------------------------------
 
   @Test
-  void aDigestIsKeptWhileEitherInventoryNamesItAndDeletedWhenNeitherDoes() throws Exception {
+  void aDigestIsKeptWhileTheInventoryNamesItAndDeletedWhenItDoesNot() throws Exception {
     held(hex('a'), OLD, true);
-    held(hex('b'), OLD, false);
     held(hex('c'), OLD, false);
     held(hex('d'), OLD, true);
     ImageStore images = openImages();
     registryDigests("sha256:" + hex('a'), "sha256:" + hex('e'));
-    mirrorDigests("sha256:" + hex('b'), "sha256:" + hex('f'), "sha256:" + hex('0'));
 
     InventorySync.Outcome outcome = sync(false, images).images();
 
     assertNull(outcome.reason(), outcome.summary());
-    assertEquals(2, outcome.kept());
+    assertEquals(1, outcome.kept());
     assertEquals(2, outcome.deleted());
     assertTrue(holds(hex('a')), "the registry still holds it");
-    assertTrue(holds(hex('b')), "the image mirror still holds it");
     assertFalse(holds(hex('c')));
     assertFalse(holds(hex('d')));
     assertFalse(
@@ -378,24 +375,16 @@ class InventorySyncTest {
     assertTrue(images.held(hex('c')).isEmpty(), "the index forgets it too");
     assertEquals(
         Files.size(imagesDir.resolve("blobs/sha256/" + hex('a')))
-            + Files.size(imagesDir.resolve("blobs/sha256/" + hex('a') + ".type"))
-            + Files.size(imagesDir.resolve("blobs/sha256/" + hex('b'))),
+            + Files.size(imagesDir.resolve("blobs/sha256/" + hex('a') + ".type")),
         images.totalBytes(),
         "the cache's size drops by what was deleted");
   }
 
   @Test
-  void eitherDigestInventoryIncompleteDeletesNoImage() throws Exception {
+  void anIncompleteDigestInventoryDeletesNoImage() throws Exception {
     held(hex('c'), OLD, false);
     ImageStore images = openImages();
 
-    registryDigests("sha256:" + hex('a'));
-    pages.put(InventorySync.MIRROR_DIGESTS, after -> new Answer(502, ""));
-    InventorySync.Outcome mirrorDown = sync(false, images).images();
-    assertTrue(mirrorDown.reason().startsWith("qits-mirror's digests"), mirrorDown.summary());
-    assertTrue(holds(hex('c')));
-
-    mirrorDigests("sha256:" + hex('b'));
     pages.put(
         InventorySync.ARTIFACTS_DIGESTS,
         after -> new Answer(503, "{\"message\":\"the inventory is not complete\"}"));
