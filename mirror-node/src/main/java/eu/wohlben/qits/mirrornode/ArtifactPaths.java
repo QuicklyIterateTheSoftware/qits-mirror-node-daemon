@@ -73,6 +73,10 @@ final class ArtifactPaths {
    * modules under {@code qits.artifacts.go.internal-module-prefix}; so outside the prefix each of
    * these is a 404 there too, which go falls through to the next GOPROXY entry on.
    *
+   * Only the hosted Go repository ({@code go}) rejects modules outside the platform's prefix
+   * ({@code qits.artifacts.go.internal-module-prefix}); the pull-through Go proxy ({@code golang})
+   * serves every external module and must never be short-circuited here.
+   *
    * <p>The module is compared as qits-artifacts compares it: unescaped ({@code !x} is {@code X}),
    * equal to the prefix or under it at a {@code /}. A path with a {@code %}, an escaping go never
    * writes (a capital letter, a {@code !} not before a lower-case letter), the checksum database
@@ -84,6 +88,11 @@ final class ArtifactPaths {
     }
     // <repository>/<module…>/@latest  or  <repository>/<module…>/@v/<file>
     List<String> segments = List.of(path.substring(HOSTED_GO.length()).split("/", -1));
+    // Only the hosted Go repository ("go") rejects modules outside the platform's prefix;
+    // the pull-through Go proxy ("golang") serves every external module.
+    if (!"go".equals(segments.get(0))) {
+      return null;
+    }
     int n = segments.size();
     int moduleEnd;
     if (n >= 3 && "@latest".equals(segments.get(n - 1))) {

@@ -172,9 +172,9 @@ class ArtifactPathsTest {
           "github.com/BurntSushi/toml",
           ArtifactPaths.foreignGoModule(H + "github.com/!burnt!sushi/toml" + form, P),
           "escaped: " + form);
-      assertEquals(
-          "golang.org/x/text", ArtifactPaths.foreignGoModule("/artifacts/go/other/golang.org/x/text" + form, P),
-          "any hosted repository: " + form);
+      assertNull(
+          ArtifactPaths.foreignGoModule("/artifacts/go/golang/golang.org/x/text" + form, P),
+          "go proxy forwards external modules: " + form);
     }
   }
 
@@ -202,6 +202,7 @@ class ArtifactPathsTest {
         List.of(
             "/mirror/go/golang/example.com/lib/@v/list",
             "/artifacts/maven/maven/example/lib/1.0/lib-1.0.jar",
+            "/artifacts/go/golang/github.com/cenkalti/backoff/v5/@v/v5.0.3.mod",
             "/artifacts/npm/npm/lodash",
             H + "sumdb/sum.golang.org/supported",
             H + "sumdb/sum.golang.org/lookup/example.com/lib@v1.0.0",
