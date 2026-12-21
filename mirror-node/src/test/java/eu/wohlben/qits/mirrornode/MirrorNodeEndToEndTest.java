@@ -261,7 +261,7 @@ class MirrorNodeEndToEndTest {
 
     await(() -> Gits.git(home, null, "ls-remote", mirrorUrl(PROJECT, "archived_alpha")).exitCode() == 0);
     await(() -> get("/git/" + PROJECT + "/alpha/info/refs?service=git-upload-pack").statusCode() == 404);
-    assertEquals(upstreamHeadAt("archived_alpha"),
+    assertEquals(upstreamHead("archived_alpha"),
         Gits.git(home, null, "ls-remote", mirrorUrl(PROJECT, "archived_alpha"), "refs/heads/main")
             .ok().stdout().split("\\s")[0]);
     // Beta is untouched, and the stream was never reconnected.
@@ -293,10 +293,6 @@ class MirrorNodeEndToEndTest {
         .ok()
         .stdout()
         .strip();
-  }
-
-  private String upstreamHeadAt(String name) throws Exception {
-    return upstreamHead(name);
   }
 
   /** A bare repository with one commit on main, made through a scratch clone. */

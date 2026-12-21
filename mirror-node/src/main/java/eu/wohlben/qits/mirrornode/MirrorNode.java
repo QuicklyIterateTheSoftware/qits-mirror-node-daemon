@@ -39,8 +39,8 @@ import org.jboss.logging.Logger;
  *
  * <p><b>A repository deleted on githost is removed on the next whole listing</b> (qits-3020).
  * githost does send {@code RepositoryDeleted} now, but a node may be offline when it happens, so
- * the listing stays the authority and the event only makes it be read: after every reading, each mirror on disk the listing does not name is
- * removed — but only where {@link Catalog#removable} says the listing was read in full, and through
+ * the listing stays the authority and the event only makes it be read: after every reading, each
+ * mirror on disk the listing does not name is removed — but only where {@link Catalog#removable} says the listing was read in full, and through
  * {@link SyncQueue}, so the removal waits for a clone or fetch of that mirror that is running. A
  * listing that fails removes nothing: it is read again until it answers whole.
  *
