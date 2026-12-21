@@ -39,6 +39,24 @@ class RepoResolutionTest {
         .encode();
   }
 
+  /** A githost lifecycle envelope: {@code repositoryId}, not {@code repoId}; {@code projectId} may be a slug. */
+  static String lifecycleFrame(String name, String repositoryId, String projectId, String newName) {
+    JsonObject payload =
+        new JsonObject()
+            .put("projectId", projectId)
+            .put("repositoryId", repositoryId)
+            .put("oldName", "foo")
+            .put("newName", newName)
+            .put("archivedAt", "2026-12-21T10:00:00Z");
+    return new JsonObject()
+        .put("id", "01a3")
+        .put("name", name)
+        .put("occurredAt", "2026-12-21T10:00:00Z")
+        .put("payload", payload.encode())
+        .put("publisher", "qits-githost")
+        .encode();
+  }
+
   private static Optional<Repo> resolve(String data) {
     return RepoEvent.of(data).flatMap(CATALOG::resolve);
   }
@@ -115,5 +133,41 @@ class RepoResolutionTest {
         // refused
       }
     }
+  }
+
+  @Test
+  void everyLifecycleNameIsAcceptedAndFlagged() {
+    for (String name :
+        List.of("RepositoryArchived", "RepositoryUnarchived", "RepositoryRenamed", "RepositoryDeleted")) {
+      RepoEvent event = RepoEvent.of(lifecycleFrame(name, "repo-ci", "qits", "archived_foo")).orElseThrow();
+      assertTrue(event.lifecycle(), name);
+      assertEquals("repo-ci", event.repoId());
+      assertEquals("qits", event.projectId());
+      assertEquals("archived_foo", event.repoName());
+      assertTrue(RepoEvent.NAMES_QUERY.contains(name));
+    }
+    assertTrue(!RepoEvent.of(frame("SCMPublishCommit", "repo-ci", null, null)).orElseThrow().lifecycle());
+  }
+
+  @Test
+  void aDeletionNamesTheRepositoryAsNameAndALeanLifecyclePayloadIsStillAccepted() {
+    String deleted =
+        new JsonObject()
+            .put("name", "RepositoryDeleted")
+            .put("payload", new JsonObject().put("repositoryId", "r1").put("name", "gone").encode())
+            .encode();
+    assertEquals("gone", RepoEvent.of(deleted).orElseThrow().repoName());
+    String lean =
+        new JsonObject().put("name", "RepositoryRenamed").put("payload", "{}").encode();
+    assertTrue(RepoEvent.of(lean).orElseThrow().lifecycle());
+    // Still a JSON object, though.
+    assertTrue(
+        RepoEvent.of(new JsonObject().put("name", "RepositoryRenamed").put("payload", "nope").encode())
+            .isEmpty());
+  }
+
+  @Test
+  void anUnrelatedNameIsStillIgnored() {
+    assertTrue(RepoEvent.of(lifecycleFrame("RepositoryCreated", "repo-ci", "qits", "foo")).isEmpty());
   }
 }

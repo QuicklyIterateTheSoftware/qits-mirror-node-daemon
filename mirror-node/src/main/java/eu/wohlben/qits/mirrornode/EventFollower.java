@@ -20,9 +20,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.jboss.logging.Logger;
 
 /**
- * Follows qits-events' live stream of githost pushes ({@code GET <eventsUrl>/events/api/stream?names=
- * SCMPublishCommit,SCMPublishTag,SCMDeleteBranch,SCMDeleteTag}) and hands every frame to the {@link
- * Listener}.
+ * Follows qits-events' live stream of githost pushes and repository lifecycle events ({@code GET
+ * <eventsUrl>/events/api/stream?names=} {@link RepoEvent#NAMES_QUERY}: {@code SCMPublishCommit,
+ * SCMPublishTag, SCMDeleteBranch, SCMDeleteTag, RepositoryArchived, RepositoryUnarchived,
+ * RepositoryRenamed, RepositoryDeleted}) and hands every frame to the {@link Listener}.
  *
  * <p><b>qits checkout-daemon's {@code ReleaseWatcher} loop, ported.</b> The same mechanics: a drop
  * or a refusal is followed by a reconnect after 1, 2, 4 … up to 30 seconds, reset on a connect; a

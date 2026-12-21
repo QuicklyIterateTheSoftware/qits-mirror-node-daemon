@@ -41,7 +41,9 @@ make (environment, port, a data directory) ends the process.
   connected. Do not loosen either half: a mirror missing a repository fails that clone in every
   workspace, and a disconnected one may serve an origin older than githost's.
 - **Fresh by push, never by timer.** Syncs start at start-up, on every stream (re)connect (everything,
-  because the stream never replays) and on an event (that repository). Do not add a polling loop.
+  because the stream never replays), on a push event (that repository) and on a repository
+  lifecycle event — archived, restored, renamed, deleted — (the listing is read again: new names
+  cloned, unlisted mirrors removed). Do not add a polling loop.
 - **One git process per mirror.** `SyncQueue` keeps one sync in flight per repository and folds every
   request made meanwhile into one more. Two repositories sync side by side, at most
   `…_SYNC_PARALLELISM` (2).

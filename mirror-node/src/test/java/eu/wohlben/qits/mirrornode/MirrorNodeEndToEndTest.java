@@ -245,6 +245,30 @@ class MirrorNodeEndToEndTest {
     await(node::ready);
   }
 
+  @Test
+  void anArchiveIsServedUnderItsNewNameWithoutAReconnect() throws Exception {
+    platform.streamOpen = true;
+    node.start();
+    stream = Thread.ofPlatform().daemon().start(follower);
+    await(node::ready);
+    Gits.git(home, null, "ls-remote", mirrorUrl(PROJECT, "alpha")).ok();
+
+    // githost archives alpha: the same repository id under a new name, its bare directory moved.
+    Files.move(upstream("alpha"), upstream("archived_alpha"));
+    platform.repositories.put("repo-alpha", "archived_alpha");
+    platform.frames.add(
+        RepoResolutionTest.lifecycleFrame("RepositoryArchived", "repo-alpha", SLUG, "archived_alpha"));
+
+    await(() -> Gits.git(home, null, "ls-remote", mirrorUrl(PROJECT, "archived_alpha")).exitCode() == 0);
+    await(() -> get("/git/" + PROJECT + "/alpha/info/refs?service=git-upload-pack").statusCode() == 404);
+    assertEquals(upstreamHeadAt("archived_alpha"),
+        Gits.git(home, null, "ls-remote", mirrorUrl(PROJECT, "archived_alpha"), "refs/heads/main")
+            .ok().stdout().split("\\s")[0]);
+    // Beta is untouched, and the stream was never reconnected.
+    Gits.git(home, null, "ls-remote", mirrorUrl(PROJECT, "beta")).ok();
+    assertEquals(0, platform.streamGeneration);
+  }
+
   // --- helpers ------------------------------------------------------------------------------------
 
   /** {@code qits-mirror-node probe}, as the HEALTHCHECK runs it, against this server. */
@@ -269,6 +293,10 @@ class MirrorNodeEndToEndTest {
         .ok()
         .stdout()
         .strip();
+  }
+
+  private String upstreamHeadAt(String name) throws Exception {
+    return upstreamHead(name);
   }
 
   /** A bare repository with one commit on main, made through a scratch clone. */

@@ -5,10 +5,21 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * A githost push, as far as the mirror cares: which repository moved. The four events it follows
- * are qits-githost's {@code githost-events} ({@code SCMPublishCommit}, {@code SCMPublishTag}, {@code
- * SCMDeleteBranch}, {@code SCMDeleteTag}); every one carries {@code repoId}, {@code projectId} and
- * {@code repoName}, the last two null on a push to the id-addressed URL.
+ * A githost event, as far as the mirror cares. It follows two kinds.
+ *
+ * <p><b>A push</b> says which repository moved: qits-githost's {@code githost-events} ({@code
+ * SCMPublishCommit}, {@code SCMPublishTag}, {@code SCMDeleteBranch}, {@code SCMDeleteTag}), every
+ * one carrying {@code repoId}, {@code projectId} and {@code repoName}, the last two null on a push
+ * to the id-addressed URL.
+ *
+ * <p><b>A lifecycle event</b> says that a repository's <em>name</em> changed ({@code
+ * RepositoryArchived}, which a restore sends too, {@code RepositoryUnarchived}, {@code
+ * RepositoryRenamed}) or that it is gone ({@code RepositoryDeleted}). It names the repository as
+ * {@code repositoryId} (not {@code repoId}) and the name it now has as {@code newName} ({@code
+ * name} on a deletion); {@code projectId} may be a slug. The mirror does not act on what the
+ * payload says — an archived repository is never pushed to again, so there is no fetch to resolve —
+ * it only reads the listing again ({@link #lifecycle()}), so the payload may carry little, as long
+ * as it is a JSON object.
  *
  * <p>The stream's {@code data:} is qits-events' {@code EventCreated} envelope — {@code name}, and
  * {@code payload} as a JSON <em>string</em> that has to be read a second time (qits checkout-daemon's
@@ -16,15 +27,21 @@ import java.util.Set;
  */
 record RepoEvent(String name, String repoId, String projectId, String repoName) {
 
-  static final Set<String> NAMES =
+  static final Set<String> PUSH_NAMES =
       Set.of("SCMPublishCommit", "SCMPublishTag", "SCMDeleteBranch", "SCMDeleteTag");
 
-  /** The query the stream is opened with, the four names in a fixed order. */
-  static final String NAMES_QUERY = "SCMPublishCommit,SCMPublishTag,SCMDeleteBranch,SCMDeleteTag";
+  static final Set<String> LIFECYCLE_NAMES =
+      Set.of("RepositoryArchived", "RepositoryUnarchived", "RepositoryRenamed", "RepositoryDeleted");
+
+  /** The query the stream is opened with, the eight names in a fixed order. */
+  static final String NAMES_QUERY =
+      "SCMPublishCommit,SCMPublishTag,SCMDeleteBranch,SCMDeleteTag,"
+          + "RepositoryArchived,RepositoryUnarchived,RepositoryRenamed,RepositoryDeleted";
 
   /**
    * The event one frame carries, or empty for anything else: another event's name, a payload that
-   * is not JSON, or one without a {@code repoId} or an address to resolve.
+   * is not JSON, or a push without a {@code repoId} or an address to resolve. A lifecycle event
+   * needs only a JSON object payload.
    */
   static Optional<RepoEvent> of(String data) {
     JsonObject envelope = object(data);
@@ -32,7 +49,7 @@ record RepoEvent(String name, String repoId, String projectId, String repoName) 
       return Optional.empty();
     }
     String name = text(envelope, "name");
-    if (name == null || !NAMES.contains(name)) {
+    if (name == null || !PUSH_NAMES.contains(name) && !LIFECYCLE_NAMES.contains(name)) {
       return Optional.empty();
     }
     Object raw = envelope.getValue("payload");
@@ -40,6 +57,15 @@ record RepoEvent(String name, String repoId, String projectId, String repoName) 
         raw instanceof JsonObject inline ? inline : raw instanceof String s ? object(s) : null;
     if (payload == null) {
       return Optional.empty();
+    }
+    if (LIFECYCLE_NAMES.contains(name)) {
+      String renamed = text(payload, "newName");
+      return Optional.of(
+          new RepoEvent(
+              name,
+              text(payload, "repositoryId"),
+              text(payload, "projectId"),
+              renamed != null ? renamed : text(payload, "name")));
     }
     RepoEvent event =
         new RepoEvent(
@@ -50,9 +76,17 @@ record RepoEvent(String name, String repoId, String projectId, String repoName) 
     return Optional.of(event);
   }
 
+  /** Whether this is a repository lifecycle event rather than a push. */
+  boolean lifecycle() {
+    return LIFECYCLE_NAMES.contains(name);
+  }
+
   /** How a log line names the repository the event is about. */
   String label() {
-    return projectId != null && repoName != null ? projectId + "/" + repoName : "id " + repoId;
+    if (projectId != null && repoName != null) {
+      return projectId + "/" + repoName;
+    }
+    return repoId != null ? "id " + repoId : "an unnamed repository";
   }
 
   private static JsonObject object(String text) {

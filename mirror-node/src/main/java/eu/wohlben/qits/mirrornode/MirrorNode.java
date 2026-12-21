@@ -15,7 +15,7 @@ import org.jboss.logging.Logger;
  * The mirror's state and every decision about it: which repositories it holds ({@link Catalog}),
  * when each is synced ({@link SyncQueue} over {@link MirrorStore}), and whether it is ready.
  *
- * <p><b>Fresh by push, never by timer.</b> Four things start syncs and nothing else does:
+ * <p><b>Fresh by push, never by timer.</b> Five things start syncs and nothing else does:
  *
  * <ul>
  *   <li>the start ({@link #start()}): the listing is read and every repository not held yet is
@@ -26,16 +26,20 @@ import org.jboss.logging.Logger;
  *       down arrives no other way;
  *   <li>a githost event ({@link #frame}): that one repository is fetched, coalesced;
  *   <li>an event about a repository the listing does not know: the listing is read again and every
- *       repository not held yet is cloned — a repository created since the last reading.
+ *       repository not held yet is cloned — a repository created since the last reading;
+ *   <li>a repository lifecycle event ({@link RepoEvent#lifecycle()}: archived, restored, renamed,
+ *       deleted): the listing is read again, every name not held is cloned and every mirror the
+ *       listing no longer names is removed. An archived repository is never pushed to, so its new
+ *       {@code archived_<name>} would otherwise be cloned only at the next restart.
  * </ul>
  *
  * <p>Each repository's syncs go through {@link SyncQueue}, so these passes never run one
  * repository's git twice at once: a pass asked for while another is reading the listing folds into
  * one more after it, and a sync asked of a repository whose sync is only queued is that sync.
  *
- * <p><b>A repository deleted on githost is removed on the next whole listing</b> (qits-3020). githost
- * sends no event for a deletion, and a node may be offline when it happens, so the listing it
- * reads anyway is the signal: after every reading, each mirror on disk the listing does not name is
+ * <p><b>A repository deleted on githost is removed on the next whole listing</b> (qits-3020).
+ * githost does send {@code RepositoryDeleted} now, but a node may be offline when it happens, so
+ * the listing stays the authority and the event only makes it be read: after every reading, each mirror on disk the listing does not name is
  * removed — but only where {@link Catalog#removable} says the listing was read in full, and through
  * {@link SyncQueue}, so the removal waits for a clone or fetch of that mirror that is running. A
  * listing that fails removes nothing: it is read again until it answers whole.
@@ -173,6 +177,13 @@ final class MirrorNode implements EventFollower.Listener {
   }
 
   void onEvent(RepoEvent event) {
+    if (event.lifecycle()) {
+      // A name changed or a repository went: what the old name resolves to is not the question, the
+      // listing is. It clones the names not held and drops the mirrors it no longer names.
+      LOG.infof("%s for %s; reading the listing again", event.name(), event.label());
+      refresh(false);
+      return;
+    }
     Catalog known = catalog;
     Optional<Repo> repo = known == null ? Optional.empty() : known.resolve(event);
     if (repo.isPresent()) {

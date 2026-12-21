@@ -98,14 +98,19 @@ keeps on the node.
   swept and cloned again, and finished mirrors are fetched once the event stream connects. Each
   fresh clone gets one `repack -a -d -b`, so it serves with a bitmap. A failed clone is retried after 30 s, doubling to 5 min.
 - **Fresh by push, never by timer.** Follows `GET <eventsUrl>/events/api/stream?names=SCMPublishCommit,
-  SCMPublishTag,SCMDeleteBranch,SCMDeleteTag` (qits checkout-daemon's client, ported: backoff 1 → 30 s,
+  SCMPublishTag,SCMDeleteBranch,SCMDeleteTag,RepositoryArchived,RepositoryUnarchived,
+  RepositoryRenamed,RepositoryDeleted` (qits checkout-daemon's client, ported: backoff 1 → 30 s,
   60 s of silence is a drop). Each event fetches its repository (`git fetch --prune <upstream>
   '+refs/*:refs/*'`), coalesced per repository — one in flight, one pending. The event is resolved by
   `repoId` (`projectId`/`repoName` are null for a push to the id-addressed URL); a repository the
-  listing does not name re-reads the listing and clones what is new. **The stream never replays**, so
+  listing does not name re-reads the listing and clones what is new. **A lifecycle event** (an
+  archive, a restore — which sends `RepositoryArchived` too — a rename or a delete) always re-reads
+  the listing, clones the names not held and removes the mirrors the listing no longer names: an
+  archived repository is never pushed to, so its new `archived_<name>` would otherwise 404 until a
+  restart. **The stream never replays**, so
   every (re)connect re-reads the listing and fetches every repository.
-- **Deleted repositories are removed** (qits-3020). githost sends no event for a deleted repository,
-  so after every listing the node removes each `<projectId>/<name>.git` the listing no longer names,
+- **Deleted repositories are removed** (qits-3020). githost sends `RepositoryDeleted` for one, but a node may be
+  offline when it happens, so the listing stays the authority: after every listing the node removes each `<projectId>/<name>.git` the listing no longer names,
   and a project directory left empty — but only where the listing was whole: a project whose
   repository listing skipped a row keeps everything, and a project the projects listing does not
   name is removed only when that listing skipped no row. A failed listing removes nothing (it is
