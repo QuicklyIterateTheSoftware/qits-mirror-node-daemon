@@ -43,7 +43,7 @@
         <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
         <qits.githost-golden-masters.version>2026.1223.132537</qits.githost-golden-masters.version>
         <!-- InventoryPactTest replays qits-artifacts-goservice's golden master recordings. -->
-        <qits.artifacts-goservice-golden-masters.version>2026.1222.231753</qits.artifacts-goservice-golden-masters.version>
+        <qits.artifacts-goservice-golden-masters.version>2026.1223.153326</qits.artifacts-goservice-golden-masters.version>
 
         <!-- Where the platform publishes it. Overridden by CI (-Dqits.maven.repository.url); the
              default below is the public host. -->
