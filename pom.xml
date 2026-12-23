@@ -15,7 +15,7 @@
          every <version> here to the tag it cuts, and the image is pushed under that tag. -->
     <groupId>eu.wohlben.qits</groupId>
     <artifactId>qits-mirror-node</artifactId>
-    <version>2026.1223.165312</version>
+    <version>2026.1223.224327</version>
     <packaging>pom</packaging>
 
     <modules>
@@ -41,7 +41,7 @@
              golden-master reader, which brings pact-jvm, and what the githost answers in each
              provider state. Exact pins; qits-maintenance bumps them. -->
         <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
-        <qits.githost-golden-masters.version>2026.1223.132537</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1223.213953</qits.githost-golden-masters.version>
         <!-- ProjectsPactTest replays qits-projects-goservice's (qits-4874). -->
         <qits.projects-goservice-golden-masters.version>2026.1223.215639</qits.projects-goservice-golden-masters.version>
         <!-- InventoryPactTest replays qits-artifacts-goservice's golden master recordings. -->
