@@ -41,7 +41,7 @@
              golden-master reader, which brings pact-jvm, and what the githost answers in each
              provider state. Exact pins; qits-maintenance bumps them. -->
         <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
-        <qits.githost-golden-masters.version>2026.1222.193635</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1223.132537</qits.githost-golden-masters.version>
         <!-- InventoryPactTest replays qits-artifacts-goservice's golden master recordings. -->
         <qits.artifacts-goservice-golden-masters.version>2026.1222.231753</qits.artifacts-goservice-golden-masters.version>
 
