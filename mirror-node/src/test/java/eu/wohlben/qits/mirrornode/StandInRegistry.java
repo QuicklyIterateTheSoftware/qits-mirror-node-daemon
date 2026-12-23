@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The platform registry as the image cache meets it through the edge, on a loopback port of Vert.x:
@@ -52,20 +53,37 @@ final class StandInRegistry implements AutoCloseable {
   /** The {@code Authorization} header (or {@code -}) of every storage request. */
   final List<String> storageAuthorizations = new CopyOnWriteArrayList<>();
 
-  /** Answer every {@code /v2/} request with this status when set, e.g. a 500. */
+  /**
+   * Answer every authenticated {@code /v2/} request with this status when set, e.g. a 500; a 401
+   * carries the challenge again, as the edge's does for a token it no longer takes.
+   */
   volatile int failWith;
+
+  private final AtomicInteger failures = new AtomicInteger();
+  private volatile int failNextWith;
+  private final AtomicInteger tokenFailures = new AtomicInteger();
+  private volatile int failTokenNextWith;
 
   private final Vertx vertx;
   private final HttpServer server;
   private final HttpServer storage;
 
   StandInRegistry(Vertx vertx) throws Exception {
+    this(vertx, 0, Map.of());
+  }
+
+  /**
+   * On {@code port}, already serving {@code objects}: a test can start the registry where a cache
+   * already looks for it, and its first request finds them.
+   */
+  StandInRegistry(Vertx vertx, int port, Map<String, Item> objects) throws Exception {
     this.vertx = vertx;
+    this.objects.putAll(objects);
     this.server =
         vertx
             .createHttpServer()
             .requestHandler(this::onRequest)
-            .listen(0, "127.0.0.1")
+            .listen(port, "127.0.0.1")
             .toCompletionStage()
             .toCompletableFuture()
             .get(10, TimeUnit.SECONDS);
@@ -106,6 +124,18 @@ final class StandInRegistry implements AutoCloseable {
     return digest;
   }
 
+  /** Answers the next {@code count} authenticated {@code /v2/} requests with {@code status}. */
+  void failNext(int count, int status) {
+    failNextWith = status;
+    failures.set(count);
+  }
+
+  /** Answers the next {@code count} token requests with {@code status}. */
+  void failTokenNext(int count, int status) {
+    failTokenNextWith = status;
+    tokenFailures.set(count);
+  }
+
   /** How many authenticated requests asked for exactly {@code METHOD path}. */
   long count(String method, String path) {
     return requests.stream().filter(line -> line.equals(method + " " + path)).count();
@@ -138,28 +168,20 @@ final class StandInRegistry implements AutoCloseable {
     }
     String rest = path.substring("/v2/".length());
     if (!("Bearer " + TOKEN).equals(request.getHeader("Authorization"))) {
-      int kind = Math.max(rest.indexOf("/manifests/"), rest.indexOf("/blobs/"));
-      String name = kind < 0 ? rest : rest.substring(0, kind);
-      request
-          .response()
-          .setStatusCode(401)
-          .putHeader(
-              "WWW-Authenticate",
-              "Bearer realm=\""
-                  + origin()
-                  + "/token\",service=\"registry.test\",scope=\"repository:"
-                  + name
-                  + ":pull\"")
-          .putHeader("Content-Type", "application/json")
-          .end("{\"errors\":[{\"code\":\"UNAUTHORIZED\"}]}");
+      challenge(request, rest);
       return;
     }
     requests.add(request.method() + " " + path);
     if (rest.contains("/manifests/")) {
       accepts.add(String.join(", ", request.headers().getAll("Accept")));
     }
-    if (failWith != 0) {
-      request.response().setStatusCode(failWith).end("{\"errors\":[{\"code\":\"UNKNOWN\"}]}");
+    int fail = failures.getAndUpdate(left -> Math.max(0, left - 1)) > 0 ? failNextWith : failWith;
+    if (fail == 401) {
+      challenge(request, rest);
+      return;
+    }
+    if (fail != 0) {
+      request.response().setStatusCode(fail).end("{\"errors\":[{\"code\":\"UNKNOWN\"}]}");
       return;
     }
     Item item = objects.get(rest);
@@ -199,8 +221,29 @@ final class StandInRegistry implements AutoCloseable {
     }
   }
 
+  private void challenge(HttpServerRequest request, String rest) {
+    int kind = Math.max(rest.indexOf("/manifests/"), rest.indexOf("/blobs/"));
+    String name = kind < 0 ? rest : rest.substring(0, kind);
+    request
+        .response()
+        .setStatusCode(401)
+        .putHeader(
+            "WWW-Authenticate",
+            "Bearer realm=\""
+                + origin()
+                + "/token\",service=\"registry.test\",scope=\"repository:"
+                + name
+                + ":pull\"")
+        .putHeader("Content-Type", "application/json")
+        .end("{\"errors\":[{\"code\":\"UNAUTHORIZED\"}]}");
+  }
+
   private void token(HttpServerRequest request) {
     tokenRequests.add(request.query() == null ? "" : request.query());
+    if (tokenFailures.getAndUpdate(left -> Math.max(0, left - 1)) > 0) {
+      request.response().setStatusCode(failTokenNextWith).end();
+      return;
+    }
     String basic =
         "Basic "
             + Base64.getEncoder()

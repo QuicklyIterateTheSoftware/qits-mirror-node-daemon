@@ -214,9 +214,17 @@ On only with `QITS_MIRROR_NODE_IMAGES=true`, on its own listener (below).
 - **Tags are never stale.** A manifest asked by tag always asks upstream (`GET` or `HEAD`, the
   client's `Accept` forwarded); the body answered is stored under its digest and served. If upstream
   fails, the request fails: a tag is never answered from cache.
-- **Errors pass through.** An upstream `404`, `401` or `5xx` is answered with the same status and an
-  OCI error body, a connection failure with `502` — either way BuildKit falls through to its next
-  mirror. No `WWW-Authenticate` is passed on.
+- **A dropped upstream is waited for (qits-4731); other errors pass through.** A connection failure
+  (refused, reset, timed out, closed before its headers) or a `502`, `503` or `504` from the registry
+  or its token realm is retried — the whole exchange, token included — with a backoff of 500 ms
+  doubling to at most 5 s, for up to 30 s; only then is it answered, with the last status or `502`
+  for a connection failure. The tunnel to the edge resets for a few seconds whenever the gateway is
+  rolled out stop-first, and BuildKit's fall-through to the origin rides the same tunnel, so passing
+  the first failure on failed every image build on the node. Every other refusal — `404`, `403`,
+  `429`, `500`, a `401` after its one re-mint — is answered at once with the same status and an OCI
+  error body, and BuildKit falls through to its next mirror. A tag is still never answered from
+  cache, a body that breaks after its headers is not retried, and no `WWW-Authenticate` is passed on.
+  Each retry logs an INFO line and giving up a WARN, naming the method, host and attempt.
 - **Eviction.** Over `IMAGES_MAX_BYTES` the least-recently-read entries are evicted after each fill,
   never one being served or filled. The order is kept in memory and in the files' mtimes, so a
   restart rebuilds it from disk. Dropping what the platform's GC removed is the inventory sync, below.

@@ -77,8 +77,15 @@ make (environment, port, a data directory) ends the process.
   the client's failure. Never answer a tag from what is held, not even "while upstream is down":
   BuildKit falls through to the next mirror on an error, and a stale tag would build the wrong image
   silently.
-- **Errors pass through, so BuildKit falls through.** An upstream refusal keeps its status, a
-  connection failure is `502`; no upstream `WWW-Authenticate` reaches a client.
+- **A dropped upstream is waited for; every other error passes through** (qits-4731). A connection
+  failure, or a `502`/`503`/`504` from the registry or its token realm, is retried in
+  `RegistryUpstream` with a backoff (500 ms doubling, at most 5 s apart) for up to
+  `RETRY_BUDGET` (30 s), and only then answered — the last status, or `502`. A stop-first gateway
+  rollout resets the node's tunnel for seconds, and BuildKit's fall-through to the origin rides that
+  same tunnel, so answering the first failure failed every build on the node. Any other refusal keeps
+  its status at once (a `401` after its one re-mint), as does a `RegistryUpstream.Refused`; only the
+  exchange up to the headers is retried, never a body already being sent. Tags are still never
+  answered from cache. No upstream `WWW-Authenticate` reaches a client.
 - **One fill per digest; never evict what is being served or filled.** `ImageStore` pins a digest
   for the length of a send and holds every running fill; eviction skips both.
 - **The bearer stays on its origin.** Redirects are followed by hand (`RegistryUpstream`), and the

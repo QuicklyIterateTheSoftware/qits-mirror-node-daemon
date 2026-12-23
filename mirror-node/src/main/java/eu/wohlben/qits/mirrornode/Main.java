@@ -197,7 +197,12 @@ public class Main {
               vertx,
               imageStore,
               new RegistryUpstream(
-                  http, settings.clientId(), settings.clientSecret(), System::currentTimeMillis),
+                  http,
+                  settings.clientId(),
+                  settings.clientSecret(),
+                  System::currentTimeMillis,
+                  Thread::sleep,
+                  RegistryUpstream.RETRY_BUDGET),
               settings.registryUrl(),
               mainListener ? null : imagesReadiness);
       if (!listen(

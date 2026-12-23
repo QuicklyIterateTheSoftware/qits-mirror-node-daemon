@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -22,6 +24,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,6 +49,10 @@ class ImageCacheEndToEndTest {
   private ImageStore store;
   private ImageHttpServer server;
   private int port;
+
+  /** {@link RegistryUpstream#RETRY_BUDGET} in production; short, so the suite stays quick. */
+  private static final Duration BUDGET = Duration.ofSeconds(2);
+
   private final Random random = new Random(3005);
   private final HttpClient http =
       HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build();
@@ -81,7 +88,9 @@ class ImageCacheEndToEndTest {
                 upstreamHttp,
                 StandInRegistry.CLIENT_ID,
                 StandInRegistry.CLIENT_SECRET,
-                System::currentTimeMillis),
+                System::currentTimeMillis,
+                Thread::sleep,
+                BUDGET),
             upstream,
             readiness);
     self[0] = server;
@@ -194,9 +203,12 @@ class ImageCacheEndToEndTest {
     assertEquals(d2, moved.headers().firstValue("Docker-Content-Digest").orElseThrow());
     assertEquals(OCI_INDEX, moved.headers().firstValue("Content-Type").orElseThrow());
 
-    // Upstream fails: the tag fails too, never the digest held for it.
+    // Upstream fails for longer than the budget: the tag fails too, never the digest held for it.
+    long asked = registry.count("GET", "/v2/qits/app/manifests/1.0");
     registry.failWith = 503;
     assertEquals(503, send("GET", path, accept).statusCode());
+    assertTrue(
+        registry.count("GET", "/v2/qits/app/manifests/1.0") > asked + 1, "asked again meanwhile");
     registry.failWith = 0;
     registry.objects.remove("qits/app/manifests/1.0");
     HttpResponse<byte[]> gone = send("GET", path, accept);
@@ -293,13 +305,141 @@ class ImageCacheEndToEndTest {
     assertEquals(500, send("GET", "/v2/r/qits/app/manifests/latest", Map.of()).statusCode());
     registry.failWith = 0;
 
-    int closed;
-    try (ServerSocket socket = new ServerSocket(0)) {
-      closed = socket.getLocalPort();
+    // A port nobody listens on is retried for the budget, and only then answered 502.
+    start(MirrorNodeSettings.DEFAULT_IMAGES_MAX_BYTES, "http://127.0.0.1:" + closedPort());
+    for (String path :
+        List.of(
+            "/v2/r/qits/app/manifests/latest", "/v2/r/qits/app/blobs/sha256:" + "c".repeat(64))) {
+      long started = System.nanoTime();
+      assertEquals(502, send("GET", path, Map.of()).statusCode(), path);
+      long elapsed = (System.nanoTime() - started) / 1_000_000;
+      assertTrue(elapsed >= BUDGET.toMillis(), "waited out the budget: " + elapsed + " ms");
     }
-    start(MirrorNodeSettings.DEFAULT_IMAGES_MAX_BYTES, "http://127.0.0.1:" + closed);
-    assertEquals(502, send("GET", "/v2/r/qits/app/manifests/latest", Map.of()).statusCode());
-    assertEquals(502, send("GET", "/v2/r/qits/app/blobs/sha256:" + "c".repeat(64), Map.of()).statusCode());
+  }
+
+  @Test
+  void anUpstreamThatRefusesConnectionsAtFirstIsWaitedForAndAnswers() throws Exception {
+    String manifest = "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST + "\",\"layers\":[]}";
+    byte[] layer = bytes(2048);
+    String layerDigest = StandInRegistry.digest(layer);
+    StandInRegistry.Item manifestItem =
+        new StandInRegistry.Item(OCI_MANIFEST, manifest.getBytes(), 0, false);
+    Map<String, StandInRegistry.Item> objects =
+        Map.of(
+            "qits/app/manifests/1.0", manifestItem,
+            "qits/app/blobs/" + layerDigest,
+                new StandInRegistry.Item("application/octet-stream", layer, 0, false));
+    int late = closedPort();
+    start(MirrorNodeSettings.DEFAULT_IMAGES_MAX_BYTES, "http://127.0.0.1:" + late);
+    // The tunnel comes back a second after the first request: the gateway's rollout is over.
+    CompletableFuture<StandInRegistry> back =
+        CompletableFuture.supplyAsync(
+            () -> {
+              try {
+                Thread.sleep(1000);
+                return new StandInRegistry(vertx, late, objects);
+              } catch (Exception e) {
+                throw new IllegalStateException(e);
+              }
+            });
+    try {
+      Map<String, String> accept = Map.of("Accept", OCI_MANIFEST);
+      long started = System.nanoTime();
+      HttpResponse<byte[]> head = send("HEAD", "/v2/r/qits/app/manifests/1.0", accept);
+      assertEquals(200, head.statusCode());
+      long waited = (System.nanoTime() - started) / 1_000_000;
+      assertTrue(waited >= 900, "answered once the registry listened: " + waited + " ms");
+      assertEquals(200, send("GET", "/v2/r/qits/app/manifests/1.0", accept).statusCode());
+      HttpResponse<byte[]> blob = send("GET", "/v2/r/qits/app/blobs/" + layerDigest, Map.of());
+      assertEquals(200, blob.statusCode());
+      assertArrayEquals(layer, blob.body());
+    } finally {
+      back.get(10, TimeUnit.SECONDS).close();
+    }
+  }
+
+  @Test
+  void aGatewayErrorUpstreamIsRetriedUntilTheRegistryAnswers() throws Exception {
+    String manifest = "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST + "\",\"layers\":[]}";
+    registry.manifest("qits/app", "1.0", OCI_MANIFEST, manifest);
+    String upstreamPath = "/v2/qits/app/manifests/1.0";
+    for (int status : new int[] {502, 503, 504}) {
+      long asked = registry.count("GET", upstreamPath);
+      registry.failNext(2, status);
+      HttpResponse<byte[]> got = send("GET", "/v2/r/qits/app/manifests/1.0", Map.of());
+      assertEquals(200, got.statusCode(), "after " + status);
+      assertEquals(manifest, new String(got.body()));
+      assertEquals(asked + 3, registry.count("GET", upstreamPath), "two refused, one answered");
+    }
+  }
+
+  @Test
+  void anUpstreamThatDropsEveryConnectionIsAskedAgainAndThen502() throws Exception {
+    AtomicInteger accepted = new AtomicInteger();
+    try (ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+      Thread dropper =
+          Thread.ofVirtual()
+              .start(
+                  () -> {
+                    while (!socket.isClosed()) {
+                      try (Socket connection = socket.accept()) {
+                        accepted.incrementAndGet();
+                      } catch (IOException closed) {
+                        return;
+                      }
+                    }
+                  });
+      String upstream = "http://127.0.0.1:" + socket.getLocalPort();
+      start(MirrorNodeSettings.DEFAULT_IMAGES_MAX_BYTES, upstream);
+      assertEquals(502, send("GET", "/v2/r/qits/app/manifests/1.0", Map.of()).statusCode());
+      // 0, 0.5, 1.5 and 2 s into a 2 s budget: four attempts, however the client counts its own.
+      assertTrue(accepted.get() >= 4, "connections: " + accepted.get());
+      socket.close();
+      dropper.join(5000);
+    }
+  }
+
+  @Test
+  void refusalsOtherThanAGatewayErrorPassThroughAfterOneRequest() throws Exception {
+    String path = "/v2/r/qits/app/manifests/latest";
+    String upstreamPath = "/v2/qits/app/manifests/latest";
+
+    // A 401 to the minted token: the one mint, the one request with it, and no retry.
+    registry.failWith = 401;
+    HttpResponse<byte[]> unauthorized = send("GET", path, Map.of());
+    assertEquals(401, unauthorized.statusCode());
+    assertTrue(unauthorized.headers().firstValue("WWW-Authenticate").isEmpty());
+    assertEquals(1, registry.count("GET", upstreamPath));
+    assertEquals(1, registry.tokenRequests.size());
+    // With a token held: the request, the one re-mint, the request again — and that answer.
+    assertEquals(401, send("GET", path, Map.of()).statusCode());
+    assertEquals(3, registry.count("GET", upstreamPath));
+    assertEquals(2, registry.tokenRequests.size());
+
+    for (int status : new int[] {403, 404, 429, 500}) {
+      registry.failWith = status;
+      long asked = registry.count("GET", upstreamPath);
+      assertEquals(status, send("GET", path, Map.of()).statusCode());
+      assertEquals(asked + 1, registry.count("GET", upstreamPath), "asked once for " + status);
+    }
+    registry.failWith = 0;
+  }
+
+  @Test
+  void aTokenRealmWithoutItsBackendIsAskedAgainAndARefusingOneIsNot() throws Exception {
+    String manifest = "{\"schemaVersion\":2,\"mediaType\":\"" + OCI_MANIFEST + "\",\"layers\":[]}";
+    registry.manifest("qits/app", "1.0", OCI_MANIFEST, manifest);
+    String path = "/v2/r/qits/app/manifests/1.0";
+
+    registry.failTokenNext(1, 500);
+    assertEquals(502, send("GET", path, Map.of()).statusCode());
+    assertEquals(1, registry.tokenRequests.size(), "a realm's 500 is not asked again");
+
+    registry.failTokenNext(1, 503);
+    HttpResponse<byte[]> got = send("GET", path, Map.of());
+    assertEquals(200, got.statusCode());
+    assertEquals(manifest, new String(got.body()));
+    assertEquals(3, registry.tokenRequests.size(), "a realm's 503 is asked again");
   }
 
   @Test
@@ -371,6 +511,13 @@ class ImageCacheEndToEndTest {
   }
 
   // --- helpers ------------------------------------------------------------------------------------
+
+  /** A loopback port nobody listens on, as long as nobody else takes it meanwhile. */
+  private static int closedPort() throws IOException {
+    try (ServerSocket socket = new ServerSocket(0)) {
+      return socket.getLocalPort();
+    }
+  }
 
   private Path blobFile(String digest) {
     return temp.resolve("images")

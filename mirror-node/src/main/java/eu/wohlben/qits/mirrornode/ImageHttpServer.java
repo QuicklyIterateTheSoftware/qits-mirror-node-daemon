@@ -68,9 +68,15 @@ import org.jboss.logging.Logger;
  *
  * <p><b>Upstream refusals pass through</b> as the same status with an OCI error body, a connection
  * failure as 502: either way BuildKit falls through to its next mirror and, last, the origin — a
- * broken cache degrades to today's path, never to a failed build. Neither the upstream's {@code
- * WWW-Authenticate} nor any other header of a refusal is passed on: the cache asks no client for
- * credentials.
+ * broken cache degrades to today's path, never to a failed build. A connection failure or a 502,
+ * 503 or 504 is first retried for up to {@link RegistryUpstream#RETRY_BUDGET} inside {@link
+ * RegistryUpstream#send} (qits-4731): a stop-first gateway rollout resets the node's tunnel for
+ * seconds, and the origin BuildKit falls back to rides the same tunnel, so passing the first
+ * failure on failed every build on the node. Other refusals pass through at once, and a tag is
+ * still never answered from cache while upstream is retried. A body that breaks after its headers
+ * were answered (a tee, a fill) is not retried: the client has its status already. Neither the
+ * upstream's {@code WWW-Authenticate} nor any other header of a refusal is passed on: the cache
+ * asks no client for credentials.
  *
  * <p>Every upstream exchange and every disk read runs on a worker thread; the event loop only
  * parses the request and writes what the worker hands it, waiting on Vert.x's write queue as {@link
