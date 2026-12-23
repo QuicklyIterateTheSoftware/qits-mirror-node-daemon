@@ -54,6 +54,12 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <!-- ProjectsPactTest: the projects listing of qits-projects-goservice (qits-4874). -->
+            <groupId>eu.wohlben.qits</groupId>
+            <artifactId>qits-projects-goservice-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <!-- InventoryPactTest: the inventory reads of qits-artifacts-goservice (qits-4207). -->
             <groupId>eu.wohlben.qits</groupId>
             <artifactId>qits-artifacts-goservice-golden-masters</artifactId>

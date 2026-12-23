@@ -9,8 +9,8 @@ and its release); where it differs, it says why.
 
 **A clone of this repo alone builds and tests green.** No docker and no prior `mvn install`
 elsewhere. The binary depends on Quarkus alone; only the suite reads the platform maven repository,
-for the pact against the githost (`GithostPactTest`: qits-pact-consumer and the githost's golden
-masters, qits-3387), so `./mvnw verify` needs the `qits-maven` login `qits registry-login` writes.
+for the pacts (`GithostPactTest`, `ProjectsPactTest`, `InventoryPactTest`: qits-pact-consumer and
+the providers' golden masters, qits-3387), so `./mvnw verify` needs the `qits-maven` login `qits registry-login` writes.
 It is the gate, and it needs `git` with `http-backend` on the machine (Alpine: the `git-daemon`
 package; maven-base carries it).
 

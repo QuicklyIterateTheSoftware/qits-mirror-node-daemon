@@ -42,6 +42,8 @@
              provider state. Exact pins; qits-maintenance bumps them. -->
         <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
         <qits.githost-golden-masters.version>2026.1223.132537</qits.githost-golden-masters.version>
+        <!-- ProjectsPactTest replays qits-projects-goservice's (qits-4874). -->
+        <qits.projects-goservice-golden-masters.version>2026.1223.215639</qits.projects-goservice-golden-masters.version>
         <!-- InventoryPactTest replays qits-artifacts-goservice's golden master recordings. -->
         <qits.artifacts-goservice-golden-masters.version>2026.1223.160504</qits.artifacts-goservice-golden-masters.version>
 
@@ -70,6 +72,11 @@
                 <groupId>eu.wohlben.qits</groupId>
                 <artifactId>qits-githost-golden-masters</artifactId>
                 <version>${qits.githost-golden-masters.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>eu.wohlben.qits</groupId>
+                <artifactId>qits-projects-goservice-golden-masters</artifactId>
+                <version>${qits.projects-goservice-golden-masters.version}</version>
             </dependency>
             <dependency>
                 <groupId>eu.wohlben.qits</groupId>
