@@ -120,6 +120,10 @@ class ArtifactPathsTest {
       assertNotNull(ArtifactPaths.refusal(path), path);
     }
     assertNull(ArtifactPaths.refusal(M + "/1.2.3/demo-1.2.3.jar"));
+    assertNull(ArtifactPaths.refusal("/artifacts/pypi/pypi/simple/requests/"));
+    assertNotNull(ArtifactPaths.refusal("/artifacts/pypi/pypi/simple/requests//"));
+    assertNotNull(ArtifactPaths.refusal("/artifacts/pypi/pypi/simple/../"));
+    assertNotNull(ArtifactPaths.refusal(M + "/"));
     assertNull(ArtifactPaths.refusal("/artifacts/npm/npm/@qits%2fangular"));
     assertNull(ArtifactPaths.refusal("/artifacts/npm/npm/@qits%2Fangular"));
     assertNull(ArtifactPaths.refusal("/artifacts/go/golang/github.com/!burnt!sushi/toml/@v/list"));

@@ -61,6 +61,16 @@ final class ArtifactPaths {
   private ArtifactPaths() {}
 
   /**
+   * Whether {@code path} is in a PyPI or Hugging Face repository (qits-4723). These are only ever
+   * relayed: a file in a model repository may have any name, one that looks like a Maven release on
+   * a moving branch too, and a PyPI index answers JSON or HTML by {@code Accept}. A model file is
+   * also too large to be downloaded whole before the first byte is sent.
+   */
+  static boolean relayed(String path) {
+    return path.startsWith("/artifacts/pypi/") || path.startsWith("/artifacts/huggingface/");
+  }
+
+  /**
    * The module a hosted Go lookup names, unescaped, when {@code path} (on the registry part) is one
    * that qits-artifacts can answer only for a module under the platform's prefix (qits-3357), and
    * that prefix is not the module's: then the answer is a 404 and the node gives it itself, without
@@ -147,6 +157,7 @@ final class ArtifactPaths {
    * still percent-encoded, without its query) may be forwarded and stored; otherwise why not, for
    * the 400. Refused: an empty or absolute path (an empty segment), {@code .} and {@code ..} in any
    * spelling, a backslash, a NUL, and an encoded slash or backslash other than an npm scoped name.
+   * A {@link #relayed} path may end in a slash, as every PyPI index page does.
    */
   static String refusal(String path) {
     if (path == null || path.length() < 2 || path.charAt(0) != '/') {
@@ -155,7 +166,8 @@ final class ArtifactPaths {
     if (path.indexOf('\\') >= 0) {
       return "a backslash is not allowed in an artifact path";
     }
-    for (String segment : path.substring(1).split("/", -1)) {
+    int end = path.length() - (relayed(path) && path.endsWith("/") ? 1 : 0);
+    for (String segment : path.substring(1, end).split("/", -1)) {
       if (segment.isEmpty()) {
         return "an empty or absolute path segment is not allowed";
       }
@@ -179,7 +191,7 @@ final class ArtifactPaths {
    * answer the upstream's to compute, so it is forwarded.
    */
   static Kind classify(String path, boolean hasQuery) {
-    if (hasQuery || path.indexOf('%') >= 0) {
+    if (hasQuery || path.indexOf('%') >= 0 || relayed(path)) {
       return Kind.FORWARD;
     }
     List<String> segments = List.of(path.substring(1).split("/"));

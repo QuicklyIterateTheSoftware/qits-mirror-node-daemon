@@ -55,6 +55,11 @@ import org.jboss.logging.Logger;
  * way. Everything else is forwarded, streamed, every time; a forwarded JSON 200 has its npm tarball
  * urls pointed back at this mirror ({@link PackumentRewriter}).
  *
+ * <p><b>PyPI and Hugging Face are relayed</b> (qits-4723, {@link ArtifactPaths#relayed}): never
+ * cached and no body rewritten, so {@code Range} is forwarded for them, and only for them. A
+ * cacheable path is downloaded and stored whole, and a packument's offsets change when it is
+ * rewritten; there a {@code Range} is ignored and the answer is the whole file.
+ *
  * <p><b>Go lookups the platform cannot answer</b> (qits-3357): go asks the hosted path first for
  * every module file and falls through on a 404. A lookup on the registry part for a module outside
  * the platform's prefix is answered 404 here, without a round trip ({@link
@@ -91,7 +96,20 @@ final class ArtifactsProxy {
   private static final int CHUNK = 64 * 1024;
 
   private static final List<String> RESPONSE_HEADERS =
-      List.of("Content-Type", "ETag", "Last-Modified", "Location", "Cache-Control");
+      List.of(
+          "Content-Type",
+          "ETag",
+          "Last-Modified",
+          "Location",
+          "Cache-Control",
+          "Accept-Ranges",
+          "Content-Range",
+          "Link",
+          "X-Repo-Commit",
+          "X-Linked-Etag",
+          "X-Linked-Size",
+          "X-Error-Code",
+          "X-Error-Message");
 
   private static final Pattern HOST =
       Pattern.compile("[A-Za-z0-9.-]+(:\\d{1,5})?|\\[[0-9A-Fa-f:.]+\\](:\\d{1,5})?");
@@ -272,7 +290,7 @@ final class ArtifactsProxy {
     }
     Context context = vertx.getOrCreateContext();
     String host = host(request);
-    Map<String, String> headers = forwardedHeaders(request);
+    Map<String, String> headers = forwardedHeaders(request, ArtifactPaths.relayed(path));
     Forward forward = new Forward(request, context, part, upstream, headers, host);
     workers.execute(forward::run);
   }
@@ -429,7 +447,7 @@ final class ArtifactsProxy {
                                     context,
                                     part,
                                     upstream,
-                                    forwardedHeaders(request),
+                                    forwardedHeaders(request, false),
                                     host(request))
                                 ::run);
                     case Failed failed ->
@@ -632,8 +650,14 @@ final class ArtifactsProxy {
         if (clientGone.get()) {
           return;
         }
+        boolean hostKnown = host != null && HOST.matcher(host).matches();
+        if (hostKnown) {
+          kept.computeIfPresent("Link", (name, link) -> localLink(link));
+        }
         String type = kept.getOrDefault("Content-Type", "");
-        boolean json = type.toLowerCase(Locale.ROOT).contains("json");
+        boolean json =
+            type.toLowerCase(Locale.ROOT).contains("json")
+                && !ArtifactPaths.relayed(upstream.getRawPath());
         if (head) {
           if (!json) {
             answer.headers().firstValue("Content-Length").ifPresent(l -> kept.put("Content-Length", l));
@@ -642,7 +666,7 @@ final class ArtifactsProxy {
           return;
         }
         byte[] prefix = new byte[0];
-        if (status == 200 && json && host != null && HOST.matcher(host).matches()) {
+        if (status == 200 && json && hostKnown) {
           if (rewrites.tryAcquire(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
             try {
               byte[] whole = in.readNBytes(MAX_REWRITE + 1);
@@ -701,6 +725,8 @@ final class ArtifactsProxy {
                 return;
               }
               if (!response.headWritten()) {
+                // start() may have set the upstream's headers, its Content-Length among them.
+                response.headers().clear();
                 plain(request, 502, "the upstream failed: " + describe(e) + "\n");
               } else {
                 response.reset();
@@ -710,6 +736,16 @@ final class ArtifactsProxy {
         Thread.currentThread().interrupt();
         onContext(response::reset);
       }
+    }
+
+    /**
+     * The targets of a {@code Link} header on this mirror: the upstream names itself, or only a path
+     * that lacks the mirror's prefix.
+     */
+    private String localLink(String link) {
+      return link.replaceAll(
+          "<(" + Pattern.quote(upstreams.get(part)) + ")?(/[^/>][^>]*>)",
+          "<http://" + host + PREFIX + part + "$2");
     }
 
     private void start(int status, Map<String, String> kept, boolean chunked, boolean end) {
@@ -826,12 +862,17 @@ final class ArtifactsProxy {
 
   /**
    * What of the lease's request reaches upstream: what it accepts (npm asks for the abbreviated
-   * packument this way) and, on a forwarded path, its conditional headers. Never {@code
-   * Authorization}, never {@code Accept-Encoding} (bodies are relayed and rewritten as they come).
+   * packument this way) and, on a forwarded path, its conditional headers; with {@code ranges} also
+   * the part it asks for. Never {@code Authorization}, never {@code Accept-Encoding} (bodies are
+   * relayed and rewritten as they come).
    */
-  private static Map<String, String> forwardedHeaders(HttpServerRequest request) {
+  private static Map<String, String> forwardedHeaders(HttpServerRequest request, boolean ranges) {
     Map<String, String> headers = new LinkedHashMap<>();
-    for (String name : new String[] {"Accept", "If-None-Match", "If-Modified-Since"}) {
+    List<String> names =
+        ranges
+            ? List.of("Accept", "If-None-Match", "If-Modified-Since", "Range", "If-Range")
+            : List.of("Accept", "If-None-Match", "If-Modified-Since");
+    for (String name : names) {
       String value = request.getHeader(name);
       if (value != null && !value.isBlank() && value.indexOf('\n') < 0 && value.indexOf('\r') < 0) {
         headers.put(name, value);

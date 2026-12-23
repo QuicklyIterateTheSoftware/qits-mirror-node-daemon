@@ -147,6 +147,10 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   any other non-canonical version, whose answer moves) and `sumdb/…`, any path with a query or a `%`,
   anything unrecognised, and every non-200 answer. HEAD is answered from the cache on a hit and
   forwarded otherwise.
+- **PyPI and Hugging Face** (qits-4723), `/artifacts/registry/artifacts/pypi/…` and
+  `…/artifacts/huggingface/…`, are only relayed: never cached, no body rewritten, streamed as it
+  arrives, `Range` and `If-Range` forwarded. On every other path a `Range` is ignored and the whole
+  file answered. A `Link` to a page on `REGISTRY_URL`, or to an absolute path, is pointed at the mirror.
 - **Go** (qits-3308): a routed CI lease's `GOPROXY` is
   `http://<gw>:47380/artifacts/registry/artifacts/go/go,http://<gw>:47380/artifacts/registry/artifacts/go/golang,off`.
   go takes a plain `http` proxy without `GOINSECURE` and sends no credential over http, so a lease
@@ -174,7 +178,8 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   `registry/` is never trimmed by size, only by the inventory sync; a reset of the option drops the
   volume.
 - **npm packuments**: every `dist.tarball` on `REGISTRY_URL/` in a forwarded JSON
-  200 is rewritten to `http://<the request's Host>/artifacts/registry/`,
+  200 (PyPI and Hugging Face excepted) is rewritten to
+  `http://<the request's Host>/artifacts/registry/`,
   the rest of the url kept and `Content-Length` recomputed, so tarballs come through the cache.
   Bodies over 32 MiB are passed through unmodified (two at most are buffered at once).
 - **npm lockfile paths** (qits-3294): `npm ci` fetches every tarball from the lockfile's `resolved`
@@ -188,7 +193,8 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   tarball cached by either is served to both. pnpm needs none of it: its lockfile holds no urls.
 - **Upstream down**: a hit is served regardless; a miss or a forwarded path answers `502`. Connect,
   first byte and every idle gap in a body are each bounded by 30 s.
-- **Paths**: `..` and `.` (also `%2e`-encoded), empty segments (an absolute path), a backslash, `%5C`,
+- **Paths**: `..` and `.` (also `%2e`-encoded), empty segments (an absolute path; PyPI and
+  Hugging Face paths may end in a slash), a backslash, `%5C`,
   `%00` and an encoded slash are `400` — except npm's scoped name `@scope%2Fname`, which npm and pnpm
   send for every scoped packument and which, holding a `%`, is never cached.
 

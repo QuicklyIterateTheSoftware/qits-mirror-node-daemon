@@ -3,9 +3,11 @@ package eu.wohlben.qits.mirrornode;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.vertx.core.Vertx;
 import java.io.IOException;
@@ -25,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -629,6 +632,209 @@ class ArtifactsProxyTest {
     }
   }
 
+  // --- PyPI and Hugging Face (qits-4723) -----------------------------------------------------------
+
+  /** Named like a Maven release, on a branch that moves. */
+  static final String MODEL = "/artifacts/huggingface/hf/ns/model/resolve/main/onnx/1.0/onnx-1.0.json";
+
+  @Test
+  void aModelFileKeepsItsHeadersLengthAndBytesOnGetAndHead() throws Exception {
+    byte[] body =
+        ("{\"tarball\":\"" + registry.origin() + "/x.tgz\"}").getBytes(StandardCharsets.UTF_8);
+    Map<String, String> sent =
+        Map.of(
+            "Content-Type", "application/json",
+            "Content-Length", String.valueOf(body.length),
+            "ETag", "\"abc\"",
+            "Accept-Ranges", "bytes",
+            "X-Repo-Commit", "0123abc",
+            "X-Linked-Etag", "\"def\"",
+            "X-Linked-Size", "652000000",
+            "X-Error-Code", "EntryNotFound",
+            "X-Error-Message", "Entry not found");
+    registry.handlers.put(
+        MODEL,
+        exchange -> {
+          sent.forEach(exchange.getResponseHeaders()::set);
+          boolean head = "HEAD".equals(exchange.getRequestMethod());
+          exchange.sendResponseHeaders(200, head ? -1 : body.length);
+          if (!head) {
+            exchange.getResponseBody().write(body);
+          }
+        });
+    for (String method : List.of("GET", "HEAD")) {
+      HttpResponse<byte[]> answer = send(method, "/artifacts/registry" + MODEL);
+      assertEquals(200, answer.statusCode(), method);
+      sent.forEach(
+          (name, value) ->
+              assertEquals(value, answer.headers().firstValue(name).orElse(null), method + " " + name));
+      assertArrayEquals("GET".equals(method) ? body : new byte[0], answer.body());
+      assertFalse(answer.headers().map().toString().contains(TOKEN));
+    }
+  }
+
+  @Test
+  void aPartOfAModelFileIsRelayedAndNeverStoredAsTheWhole() throws Exception {
+    registry.handlers.put(
+        MODEL,
+        exchange -> {
+          String range = exchange.getRequestHeaders().getFirst("Range");
+          boolean part = "bytes=4-".equals(range) && "\"abc\"".equals(exchange.getRequestHeaders().getFirst("If-Range"));
+          int status = range == null ? 200 : part ? 206 : 416;
+          byte[] body = (status == 200 ? "whole file" : part ? "e file" : "no").getBytes(StandardCharsets.UTF_8);
+          if (status != 200) {
+            exchange.getResponseHeaders().set("Content-Range", part ? "bytes 4-9/10" : "bytes */10");
+          }
+          exchange.sendResponseHeaders(status, body.length);
+          exchange.getResponseBody().write(body);
+        });
+    HttpResponse<byte[]> part =
+        get("/artifacts/registry" + MODEL, Map.of("Range", "bytes=4-", "If-Range", "\"abc\""));
+    assertEquals(206, part.statusCode());
+    assertEquals("bytes 4-9/10", part.headers().firstValue("Content-Range").orElseThrow());
+    assertEquals("6", part.headers().firstValue("Content-Length").orElseThrow());
+    assertEquals("e file", new String(part.body(), StandardCharsets.UTF_8));
+
+    HttpResponse<byte[]> beyond = get("/artifacts/registry" + MODEL, Map.of("Range", "bytes=10-"));
+    assertEquals(416, beyond.statusCode());
+    assertEquals("bytes */10", beyond.headers().firstValue("Content-Range").orElseThrow());
+
+    for (int i = 0; i < 2; i++) {
+      HttpResponse<byte[]> whole = get("/artifacts/registry" + MODEL, Map.of());
+      assertEquals(200, whole.statusCode());
+      assertEquals("whole file", new String(whole.body(), StandardCharsets.UTF_8));
+    }
+    assertEquals(4, registry.hits(MODEL), "nothing is answered from the cache");
+  }
+
+  @Test
+  void aRangeOfACacheableOrRewrittenPathIsStillAnsweredWithTheWholeFile() throws Exception {
+    List<String> ranges = new CopyOnWriteArrayList<>();
+    for (String path : List.of(JAR, "/artifacts/npm/npmjs/lodash")) {
+      registry.handlers.put(
+          path,
+          exchange -> {
+            ranges.add(String.valueOf(exchange.getRequestHeaders().getFirst("Range")));
+            exchange.sendResponseHeaders(200, 5);
+            exchange.getResponseBody().write("whole".getBytes(StandardCharsets.UTF_8));
+          });
+      for (int i = 0; i < 2; i++) {
+        HttpResponse<byte[]> answer = get("/artifacts/registry" + path, Map.of("Range", "bytes=2-"));
+        assertEquals(200, answer.statusCode(), path);
+        assertEquals("whole", new String(answer.body(), StandardCharsets.UTF_8), path);
+      }
+    }
+    assertEquals(List.of("null", "null", "null"), ranges, "one download of the jar, two packuments");
+  }
+
+  @Test
+  void aPypiIndexIsAnsweredByTheAcceptOfEachRequest() throws Exception {
+    // Shaped like the Maven release pypi-simple, and with the trailing slash pip sends.
+    String index = "/artifacts/pypi/pypi/simple/pypi-simple-index/";
+    registry.handlers.put(
+        index,
+        exchange -> {
+          byte[] accept = exchange.getRequestHeaders().getFirst("Accept").getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", new String(accept, StandardCharsets.UTF_8));
+          exchange.sendResponseHeaders(200, accept.length);
+          exchange.getResponseBody().write(accept);
+        });
+    for (String accept : List.of("application/vnd.pypi.simple.v1+json", "text/html")) {
+      HttpResponse<byte[]> answer =
+          get("/artifacts/registry" + index, Map.of("Accept", accept, "Authorization", "Bearer lease-secret"));
+      assertEquals(200, answer.statusCode());
+      assertEquals(accept, answer.headers().firstValue("Content-Type").orElseThrow());
+      assertEquals(accept, new String(answer.body(), StandardCharsets.UTF_8));
+    }
+    assertEquals(List.of("Bearer " + TOKEN, "Bearer " + TOKEN), registry.authorizations(index));
+  }
+
+  @Test
+  void theNextPageOfAListingIsReadThroughTheMirror() throws Exception {
+    String tree = "/artifacts/huggingface/hf/api/models/ns/model/tree/main";
+    String next = tree + "?cursor=a%3D";
+    String local = "http://127.0.0.1:" + port + "/artifacts/registry" + next;
+    Map<String, String> links =
+        Map.of(
+            registry.origin() + next, local,
+            next, local,
+            "?cursor=a%3D", "?cursor=a%3D",
+            "https://elsewhere.example" + next, "https://elsewhere.example" + next,
+            "//elsewhere.example" + next, "//elsewhere.example" + next);
+    for (Map.Entry<String, String> link : links.entrySet()) {
+      registry.handlers.put(
+          tree,
+          exchange -> {
+            exchange.getResponseHeaders().set("Link", "<" + link.getKey() + ">; rel=\"next\"");
+            exchange.sendResponseHeaders(200, -1);
+          });
+      assertEquals(
+          "<" + link.getValue() + ">; rel=\"next\"",
+          get("/artifacts/registry" + tree, Map.of()).headers().firstValue("Link").orElseThrow());
+    }
+  }
+
+  /** The whole takes longer than the timeout (5 s), which bounds only the gap between two bytes. */
+  @Test
+  void aModelFileIsStreamedAsItArrivesForLongerThanTheTimeout() throws Exception {
+    CountDownLatch firstRead = new CountDownLatch(1);
+    registry.handlers.put(
+        MODEL,
+        exchange -> {
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, 7);
+          OutputStream out = exchange.getResponseBody();
+          out.write('0');
+          out.flush();
+          try {
+            if (!firstRead.await(4, TimeUnit.SECONDS)) {
+              throw new IOException("the first byte did not reach the client");
+            }
+            for (int i = 1; i <= 6; i++) {
+              Thread.sleep(1000);
+              out.write('0' + i);
+              out.flush();
+            }
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    try (InputStream body = open("/artifacts/registry" + MODEL).body()) {
+      assertEquals('0', body.read());
+      firstRead.countDown();
+      assertEquals("123456", new String(body.readAllBytes(), StandardCharsets.UTF_8));
+    }
+  }
+
+  @Test
+  void aTransferThatBreaksUpstreamIsCutForTheClient() throws Exception {
+    for (int length : new int[] {1000, 0}) { // 0: chunked
+      registry.handlers.put(
+          MODEL,
+          exchange -> {
+            exchange.sendResponseHeaders(200, length);
+            exchange.getResponseBody().write(new byte[10]);
+            exchange.getResponseBody().flush();
+            throw new IOException("broken");
+          });
+      try (InputStream body = open("/artifacts/registry" + MODEL).body()) {
+        assertThrows(IOException.class, body::readAllBytes, "length " + length);
+      }
+    }
+    // Before the first byte the client can still be told.
+    registry.handlers.put(
+        MODEL,
+        exchange -> {
+          exchange.getResponseHeaders().set("ETag", "\"abc\"");
+          exchange.sendResponseHeaders(200, 1000);
+          exchange.getResponseBody().flush();
+          throw new IOException("broken");
+        });
+    HttpResponse<byte[]> answer = get("/artifacts/registry" + MODEL, Map.of());
+    assertEquals(502, answer.statusCode());
+    assertTrue(answer.headers().firstValue("ETag").isEmpty());
+  }
+
   // --- helpers ------------------------------------------------------------------------------------
 
   private static int listen(GitHttpServer server) throws Exception {
@@ -647,6 +853,15 @@ class ArtifactsProxyTest {
             .GET();
     headers.forEach(request::header);
     return http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+  }
+
+  private HttpResponse<InputStream> open(String path) throws Exception {
+    return http.send(
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+            .timeout(Duration.ofSeconds(20))
+            .GET()
+            .build(),
+        HttpResponse.BodyHandlers.ofInputStream());
   }
 
   private HttpResponse<byte[]> send(String method, String path) throws Exception {
@@ -713,6 +928,8 @@ class ArtifactsProxyTest {
     record Answer(int status, String type, byte[] body) {}
 
     final Map<String, Answer> answers = new ConcurrentHashMap<>();
+    /** Instead of an answer, for a path whose answer depends on the request or breaks. */
+    final Map<String, HttpHandler> handlers = new ConcurrentHashMap<>();
     final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
     final Map<String, List<String>> authorizations = new ConcurrentHashMap<>();
     final AtomicInteger total = new AtomicInteger();
@@ -757,13 +974,19 @@ class ArtifactsProxyTest {
       hits.computeIfAbsent(path, p -> new AtomicInteger()).incrementAndGet();
       authorizations
           .computeIfAbsent(path, p -> new CopyOnWriteArrayList<>())
-          .add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+          .add(String.join(", ", exchange.getRequestHeaders().getOrDefault("Authorization", List.of())));
       if (delayMillis > 0) {
         try {
           Thread.sleep(delayMillis);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
         }
+      }
+      HttpHandler handler = handlers.get(path);
+      if (handler != null) {
+        handler.handle(exchange);
+        exchange.close();
+        return;
       }
       Answer answer = answers.getOrDefault(path, new Answer(404, "text/plain", new byte[0]));
       exchange.getResponseHeaders().add("Content-Type", answer.type());
