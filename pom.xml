@@ -43,7 +43,7 @@
         <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
         <qits.githost-golden-masters.version>2026.1223.235725</qits.githost-golden-masters.version>
         <!-- ProjectsPactTest replays qits-projects-goservice's (qits-4874). -->
-        <qits.projects-goservice-golden-masters.version>2026.1224.12947</qits.projects-goservice-golden-masters.version>
+        <qits.projects-goservice-golden-masters.version>2026.1224.25411</qits.projects-goservice-golden-masters.version>
         <!-- InventoryPactTest replays qits-artifacts-goservice's golden master recordings. -->
         <qits.artifacts-goservice-golden-masters.version>2026.1223.160504</qits.artifacts-goservice-golden-masters.version>
 
