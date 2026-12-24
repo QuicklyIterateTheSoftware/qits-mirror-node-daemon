@@ -115,7 +115,8 @@ final class StandInPlatform implements AutoCloseable {
       return;
     }
     String path = exchange.getRequestURI().getPath();
-    if (path.equals("/githost/api/projects/" + projectId + "/repositories")) {
+    if (path.equals("/githost/api/projects/" + projectSlug + "/repositories")
+        || path.equals("/githost/api/projects/" + projectId + "/repositories")) {
       JsonArray entries = new JsonArray();
       repositories.forEach(
           (id, name) ->
@@ -127,7 +128,7 @@ final class StandInPlatform implements AutoCloseable {
                           new JsonObject()
                               .put("id", id)
                               .put("name", name)
-                              .put("projectId", projectId))));
+                              .put("projectSlug", projectSlug))));
       respond(exchange, 200, new JsonObject().put("entries", entries).encode());
       return;
     }

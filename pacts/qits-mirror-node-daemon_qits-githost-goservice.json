@@ -18,16 +18,18 @@
         }
       },
       "description": "MirrorNode: the listing, at start-up and on every stream reconnect: listProjectRepositoryRecords",
-      "key": "8d0c32d9",
+      "key": "9a1277f1",
       "pending": false,
       "providerStates": [
         {
-          "name": "a project with a wrapper repository",
+          "name": "a project with a wrapper repository, asked for by its slug",
           "params": {
             "adoptRepositoryId": "00000000-0000-4000-8000-000000000001",
             "projectId": "00000000-0000-4000-8000-000000000002",
             "projectSlug": "contract",
+            "repoName": "qits-ci-service",
             "repositoryId": "00000000-0000-4000-8000-000000000003",
+            "undeclaredRepoName": "contract-old-service",
             "undeclaredRepositoryId": "00000000-0000-4000-8000-000000000004",
             "wrapperRepositoryId": "00000000-0000-4000-8000-000000000005"
           }
@@ -37,12 +39,12 @@
         "generators": {
           "path": {
             "dataType": "RAW",
-            "expression": "/githost/api/projects/${projectId}/repositories",
+            "expression": "/githost/api/projects/${projectSlug}/repositories",
             "type": "ProviderState"
           }
         },
         "method": "GET",
-        "path": "/githost/api/projects/00000000-0000-4000-8000-000000000002/repositories"
+        "path": "/githost/api/projects/contract/repositories"
       },
       "response": {
         "body": {
@@ -52,7 +54,7 @@
                 "repository": {
                   "id": "00000000-0000-4000-8000-000000000004",
                   "name": "contract-old-service",
-                  "projectId": "00000000-0000-4000-8000-000000000002"
+                  "projectSlug": "contract"
                 }
               }
             ]
@@ -92,7 +94,7 @@
                 }
               ]
             },
-            "$.entries[*].repository.projectId": {
+            "$.entries[*].repository.projectSlug": {
               "combine": "AND",
               "matchers": [
                 {

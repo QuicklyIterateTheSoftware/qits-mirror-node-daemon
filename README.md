@@ -91,8 +91,10 @@ keeps on the node.
 ## What it does
 
 - **Initial sync.** Reads every project from qits-projects (`GET /projects/api/projects`), then
-  each project's repositories from the githost (`GET /githost/api/projects/{id}/repositories`, at
-  `QITS_MIRROR_NODE_GITHOST_URL` without its `/git`; qits-3387), and `git clone --mirror`s each from
+  each project's repositories from the githost (`GET /githost/api/projects/{slug}/repositories`, at
+  `QITS_MIRROR_NODE_GITHOST_URL` without its `/git`; qits-3387, qits-4947. The githost answers a slug
+  it does not hold with an empty list, so an empty answer is asked again by the project's id), and
+  `git clone --mirror`s each from
   `<githostUrl>/<projectId>/<name>` into `<dataDir>/<projectId>/<name>.git`, two at a time. A clone
   lands in a hidden sibling and is renamed into place, so a restart resumes: unfinished ones are
   swept and cloned again, and finished mirrors are fetched once the event stream connects. Each

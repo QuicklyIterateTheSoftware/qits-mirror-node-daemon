@@ -10,15 +10,14 @@ import eu.wohlben.qits.pact.consumer.Trigger;
 import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
  * <b>What the mirror asks the githost, and why</b> (qits-3387): each project's repositories, {@code
- * listProjectRepositoryRecords} — {@code GET /githost/api/projects/{projectId}/repositories} — read
+ * listProjectRepositoryRecords} — {@code GET /githost/api/projects/{projectSlug}/repositories} — read
  * by {@link ProjectsDirectory} at start-up and on every stream reconnect, for {@code
- * entries[].repository.{id, projectId, name}}. Recorded in the state {@value #STATE}. The pact is
+ * entries[].repository.{id, projectSlug, name}}. Recorded in the state {@value #STATE}. The pact is
  * {@code pacts/qits-mirror-node-daemon_qits-githost-goservice.json}.
  *
  * <p>{@code anyLength("entries")}: how many repositories a project has is no contract either side
@@ -26,11 +25,14 @@ import org.junit.jupiter.api.Test;
  */
 class GithostPactTest {
 
+  /** The project's id, which qits-projects answers and the githost is not asked for. */
+  static final String PROJECT = "00000000-0000-4000-8000-0000000000aa";
+
   static final String CONSUMER = "qits-mirror-node-daemon";
 
   static final GoldenMasters GITHOST = GoldenMasters.of("qits-githost-goservice", "qits-githost");
 
-  static final String STATE = "a project with a wrapper repository";
+  static final String STATE = "a project with a wrapper repository, asked for by its slug";
 
   static final GoldenInteraction REPOSITORIES =
       GoldenInteraction.of(
@@ -38,7 +40,7 @@ class GithostPactTest {
                   "call", "call", "MirrorNode: the listing, at start-up and on every stream reconnect"),
               STATE,
               "listProjectRepositoryRecords")
-          .consumes("entries[].repository.id", "entries[].repository.projectId", "entries[].repository.name")
+          .consumes("entries[].repository.id", "entries[].repository.projectSlug", "entries[].repository.name")
           .anyLength("entries");
 
   static final ConsumerPact PACT = ConsumerPact.of(CONSUMER, GITHOST, REPOSITORIES);
@@ -55,28 +57,26 @@ class GithostPactTest {
                   .build();
           ProjectsDirectory directory =
               new ProjectsDirectory(http, "http://projects.invalid", url, () -> "a-token");
-          List<Repo> repos = directory.repositories(recorded.params().get("projectId"));
+          List<Repo> repos = directory.repositories(PROJECT, recorded.params().get("projectSlug"));
           assertFalse(repos.isEmpty(), "the project's repositories are mirrored");
           // The mock answers every element as the first recorded one.
           var first = GITHOST.json(STATE, REPOSITORIES.operationId()).path("entries").path(0).path("repository");
           for (Repo repo : repos) {
             assertEquals(
-                new Repo(first.path("id").asText(), first.path("projectId").asText(), first.path("name").asText()),
-                repo);
+                new Repo(first.path("id").asText(), PROJECT, first.path("name").asText()), repo);
           }
         });
   }
 
   @Test
-  void everyRecordedRowIsOneTheMirrorHolds() throws Exception {
-    // The whole recording, not the mock's copy of its first element: each row the githost answers in
-    // this state becomes a repository, in order.
-    List<Repo> expected = new ArrayList<>();
+  void everyRecordedRowCarriesTheSlugItIsJoinedBy() {
+    // The whole recording, not the mock's copy of its first element.
+    int rows = 0;
     for (var entry : GITHOST.json(STATE, REPOSITORIES.operationId()).path("entries")) {
-      var row = entry.path("repository");
-      expected.add(new Repo(row.path("id").asText(), row.path("projectId").asText(), row.path("name").asText()));
+      assertEquals("contract", entry.path("repository").path("projectSlug").asText());
+      rows++;
     }
-    assertEquals(3, expected.size(), "the state records three rows");
+    assertEquals(3, rows, "the state records three rows");
   }
 
   @Test

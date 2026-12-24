@@ -19,8 +19,8 @@ import org.junit.jupiter.api.Test;
 /**
  * <b>What the mirror asks qits-projects, and why</b> (qits-4874): every project, {@code
  * listProjects} — {@code GET /projects/api/projects} — read by {@link ProjectsDirectory} for {@code
- * entries[].project.{id, slug}}. The id asks the githost for the project's repositories and names
- * its directory on disk; the slug is the other way a clone addresses it.
+ * entries[].project.{id, slug}}. The slug asks the githost for the project's repositories and is one
+ * way a clone addresses it; the id is the other way, and names its directory on disk.
  */
 class ProjectsPactTest {
 

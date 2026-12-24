@@ -14,13 +14,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import org.jboss.logging.Logger;
 
 /**
  * Reads every repository of every project: the projects from qits-projects, {@code GET
  * /projects/api/projects}, then each project's repositories from the githost, {@code GET
- * /githost/api/projects/{id}/repositories}, which answers the same {@code entries[].repository}
+ * /githost/api/projects/{slug}/repositories}, which answers the same {@code entries[].repository}
  * since the githost owns the repository rows (qits-3387). Both APIs admit {@code qits:agent}, the
  * mirror client's one role, and both get the same bearer.
  *
@@ -29,6 +28,16 @@ import org.jboss.logging.Logger;
  * (qits-1784), and the listing does not carry it; reading it would mean cloning first. An archived
  * repository is therefore mirrored like any other: it costs disk, never correctness, because a
  * workspace that clones it would otherwise have gone to githost.
+ *
+ * <p><b>The two are joined by the project's slug</b> (qits-4947): the githost is asked by it, and a
+ * row's {@code projectSlug} is the listed project's {@code slug}. The project's id is qits-projects'
+ * own and still names the mirror's directory ({@link Repo}).
+ *
+ * <p><b>An empty answer to a slug is not believed alone.</b> The githost answers {@code 200} with no
+ * rows for a project it does not know, exactly as for one without repositories. It learns a slug
+ * from the first write that names it, so a slug it does not hold would read as "every repository of
+ * this project is gone", and {@link MirrorNode} would delete the mirrors. So the project is then
+ * asked for by its id as well.
  *
  * <p>A row whose id, project or name is not a plain path segment ({@link Repo#SEGMENT}) is skipped
  * with a warning rather than failing the listing: one odd name must not cost the node its mirror.
@@ -74,10 +83,12 @@ final class ProjectsDirectory {
         listingWhole = false;
         continue;
       }
-      if (project.getValue("slug") instanceof String slug && Repo.segment(slug)) {
+      String slug =
+          project.getValue("slug") instanceof String s && Repo.segment(s) ? s : null;
+      if (slug != null) {
         slugs.put(slug, projectId);
       }
-      Rows<Repo> projectRepos = repositoryRows(projectId);
+      Rows<Repo> projectRepos = repositoryRows(projectId, slug);
       repos.addAll(projectRepos.rows());
       whole.merge(projectId, projectRepos.whole(), Boolean::logicalAnd);
     }
@@ -90,38 +101,64 @@ final class ProjectsDirectory {
   /**
    * One project's repositories, from the githost. Any answer but a 200 with an {@code entries}
    * array is an exception, so {@link #list} answers no partial listing.
+   *
+   * @param projectId the project's id, under which its mirrors are held
+   * @param slug the project's slug, which the githost is asked by; null for a project without a
+   *     usable one, which is asked for by its id
    */
-  List<Repo> repositories(String projectId) throws IOException, InterruptedException {
-    return repositoryRows(projectId).rows();
+  List<Repo> repositories(String projectId, String slug) throws IOException, InterruptedException {
+    return repositoryRows(projectId, slug).rows();
   }
 
-  private Rows<Repo> repositoryRows(String projectId) throws IOException, InterruptedException {
-    JsonObject listing =
-        get(
-            githostUrl
-                + "/githost/api/projects/"
-                + URLEncoder.encode(projectId, StandardCharsets.UTF_8)
-                + "/repositories");
-    Rows<JsonObject> rows = objects(listing.getValue("entries"), "repository");
+  private Rows<Repo> repositoryRows(String projectId, String slug)
+      throws IOException, InterruptedException {
+    Rows<JsonObject> rows = githostRows(slug != null ? slug : projectId);
+    if (slug != null && rows.whole() && rows.rows().isEmpty()) {
+      rows = githostRows(projectId);
+      if (!rows.whole() || !rows.rows().isEmpty()) {
+        LOG.warnf(
+            "the githost lists nothing for project %s but %d repositories for its id %s; using those",
+            slug, rows.rows().size(), projectId);
+      }
+    }
     boolean whole = rows.whole();
     List<Repo> repos = new ArrayList<>();
+    List<String> unjoined = new ArrayList<>();
     for (JsonObject repository : rows.rows()) {
       try {
-        repos.add(
-            new Repo(
-                repository.getString("id"),
-                // The row's own projectId when it says one, which is always the id.
-                Objects.requireNonNullElse(repository.getString("projectId"), projectId),
-                repository.getString("name")));
+        Repo repo =
+            new Repo(repository.getString("id"), projectId, repository.getString("name"));
+        repos.add(repo);
+        if (slug != null && !slug.equals(repository.getValue("projectSlug"))) {
+          unjoined.add(repo.name());
+        }
       } catch (IllegalArgumentException | ClassCastException odd) {
         whole = false;
         LOG.warnf(
             "the repository listing of project %s has a row the mirror cannot hold (%s); skipped",
-            projectId,
-            odd.getMessage());
+            slug != null ? slug : projectId, odd.getMessage());
       }
     }
+    if (!unjoined.isEmpty()) {
+      // The githost answers one project's rows and no other's, so they are held under the project
+      // asked for: a row left out would be a 404 for every clone of it on this node.
+      LOG.warnf(
+          "%d repositories of project %s carry no projectSlug or another one; held under it all the"
+              + " same: %s",
+          unjoined.size(), slug, String.join(", ", unjoined));
+    }
     return new Rows<>(repos, whole);
+  }
+
+  /** The rows the githost lists for a project, named by its slug or its id. */
+  private Rows<JsonObject> githostRows(String project) throws IOException, InterruptedException {
+    JsonObject listing =
+        get(
+            githostUrl
+                + "/githost/api/projects/"
+                + URLEncoder.encode(project, StandardCharsets.UTF_8)
+                + "/repositories");
+    return objects(listing.getValue("entries"), "repository");
   }
 
   /** Each {@code entries[i].<field>} that is an object; any other entry makes the rows partial. */
