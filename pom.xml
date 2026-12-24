@@ -41,11 +41,11 @@
              golden-master reader, which brings pact-jvm, and what the githost answers in each
              provider state. Exact pins; qits-maintenance bumps them. -->
         <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
-        <qits.githost-golden-masters.version>2026.1224.31924</qits.githost-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1224.103546</qits.githost-golden-masters.version>
         <!-- ProjectsPactTest replays qits-projects-goservice's (qits-4874). -->
-        <qits.projects-goservice-golden-masters.version>2026.1224.25411</qits.projects-goservice-golden-masters.version>
+        <qits.projects-goservice-golden-masters.version>2026.1224.113325</qits.projects-goservice-golden-masters.version>
         <!-- InventoryPactTest replays qits-artifacts-goservice's golden master recordings. -->
-        <qits.artifacts-goservice-golden-masters.version>2026.1223.160504</qits.artifacts-goservice-golden-masters.version>
+        <qits.artifacts-goservice-golden-masters.version>2026.1224.92513</qits.artifacts-goservice-golden-masters.version>
 
         <!-- Where the platform publishes it. Overridden by CI (-Dqits.maven.repository.url); the
              default below is the public host. -->
