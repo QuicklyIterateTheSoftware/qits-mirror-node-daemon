@@ -45,7 +45,7 @@
         <!-- ProjectsPactTest replays qits-projects-goservice's (qits-4874). -->
         <qits.projects-goservice-golden-masters.version>2026.1225.102026</qits.projects-goservice-golden-masters.version>
         <!-- InventoryPactTest replays qits-artifacts-goservice's golden master recordings. -->
-        <qits.artifacts-goservice-golden-masters.version>2026.1224.92513</qits.artifacts-goservice-golden-masters.version>
+        <qits.artifacts-goservice-golden-masters.version>2026.1225.104310</qits.artifacts-goservice-golden-masters.version>
 
         <!-- Where the platform publishes it. Overridden by CI (-Dqits.maven.repository.url); the
              default below is the public host. -->
