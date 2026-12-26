@@ -92,11 +92,7 @@ public class Main {
     }
     LOG.infof("%s %s starting: %s", MirrorNodeBinary.NAME, MirrorNodeBinary.VERSION, settings);
 
-    HttpClient http =
-        HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+    HttpClient http = httpClient();
     Bearer bearer =
         new Bearer(
             http,
@@ -286,5 +282,18 @@ public class Main {
           MirrorNodeBinary.NAME, address, port, bindFailed.getMessage());
       return false;
     }
+  }
+
+  /**
+   * The shared client for upstream requests. HTTP/1.1, not the JDK's default HTTP/2: HTTP/2 puts all
+   * concurrent requests to a host on one connection, and a TCP connection through the gateway
+   * carries only ~0.6 MB/s; HTTP/1.1 opens one connection per concurrent request (qits-5360).
+   */
+  static HttpClient httpClient() {
+    return HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofSeconds(10))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build();
   }
 }

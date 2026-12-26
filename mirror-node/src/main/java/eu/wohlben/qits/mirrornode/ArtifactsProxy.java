@@ -170,9 +170,16 @@ final class ArtifactsProxy {
     this.timeout = timeout;
   }
 
-  /** The client this part dials with: 30 s to connect, redirects answered to the lease as they are. */
+  /**
+   * The client this part dials with: 30 s to connect, redirects answered to the lease as they are.
+   * It speaks HTTP/1.1, never the HTTP/2 the JDK would negotiate over TLS: HTTP/2 multiplexes every
+   * request to a host onto one connection, and a TCP connection through the gateway carries only
+   * ~0.6 MB/s, so concurrent blob fetches would share that one cap. HTTP/1.1 opens one connection
+   * per concurrent request, and they add up (qits-5360).
+   */
   static HttpClient client() {
     return HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(TIMEOUT)
         .followRedirects(HttpClient.Redirect.NEVER)
         .build();
