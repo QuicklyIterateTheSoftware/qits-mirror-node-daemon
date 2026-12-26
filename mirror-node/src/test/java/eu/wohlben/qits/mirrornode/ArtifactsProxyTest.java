@@ -20,6 +20,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -225,6 +226,7 @@ class ArtifactsProxyTest {
       assertEquals("application/json", answer.headers().firstValue("Content-Type").orElseThrow());
     }
     assertEquals(1, registry.hits(blob));
+    assertTrue(Files.exists(temp.resolve("artifacts/mirror" + blob)), "in the capped part");
 
     registry.answer(BASELINES, 200, "application/json", "[]".getBytes(StandardCharsets.UTF_8));
     get("/artifacts/registry" + BASELINES, Map.of());

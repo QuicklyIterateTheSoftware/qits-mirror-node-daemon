@@ -60,7 +60,7 @@ final class ArtifactPaths {
   /**
    * A picture baseline, named by the sha256 of its bytes. A web app's release reads thousands of
    * them (qits-5367). It is this one repository only: the other blobs, a CI run's caches and
-   * artifacts, may be large and are read once, and the registry part of the cache has no size cap.
+   * artifacts, may be large and are read once.
    */
   private static final Pattern BASELINE_BLOB =
       Pattern.compile("/artifacts/api/repositories/ci-baselines/blobs/([0-9a-f]{64})");
@@ -200,6 +200,15 @@ final class ArtifactPaths {
   static String baselineDigest(String path) {
     Matcher blob = BASELINE_BLOB.matcher(path);
     return blob.matches() ? blob.group(1) : null;
+  }
+
+  /**
+   * The store part that keeps {@code path} of {@code part}. The baselines are in the capped one:
+   * they grow by hundreds of MB a day, and qits-artifacts neither deletes them nor lists them for
+   * the inventory sync, which keeps the registry part small.
+   */
+  static String storedIn(String part, String path) {
+    return baselineDigest(path) == null ? part : ArtifactStore.MIRROR;
   }
 
   /**

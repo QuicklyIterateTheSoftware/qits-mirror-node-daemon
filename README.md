@@ -145,8 +145,8 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   `.sha1`/`.md5`/`.sha256`/`.sha512`/`.asc`, npm tarballs (`…/-/<file>.tgz`), Go `@v/<version>.info|.mod|.zip` for a canonical
   version only (`vX.Y.Z`, pre-release and `+incompatible` allowed, as go escapes it; qits-3308),
   and picture baselines, `…/artifacts/api/repositories/ci-baselines/blobs/<sha256>` (qits-5367), which
-  are kept only when their bytes have that sha256. No other blob repository is cached: their files may
-  be large and are read once, and `registry/` has no size cap.
+  are kept only when their bytes have that sha256, in the capped `mirror/`. No other blob repository is
+  cached: their files may be large and are read once.
   Everything else is forwarded every time: `maven-metadata.xml` and its checksums, files named
   `-SNAPSHOT`, npm packuments, Go `@v/list`, `@latest`, `@v/<query>.info` (a branch, a commit or
   any other non-canonical version, whose answer moves) and `sumdb/…`, any path with a query or a `%`,
@@ -173,7 +173,8 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
   `Content-Type` in `<ARTIFACTS_DIR>/.content-types/<part>/<path>`. A miss is downloaded once (every
   request for the same path meanwhile waits for that download) to a hidden temporary file in the same
   directory, checked against `Content-Length`, renamed into place, and then served from disk.
-- **The mirror part is capped** (qits-3672). `mirror/` (Maven Central, npmjs, the Go proxy) is never
+- **The mirror part is capped** (qits-3672). `mirror/` (the picture baselines, which
+  qits-artifacts never deletes; before qits-mirror was retired also Maven Central, npmjs and the Go proxy) is never
   inventoried, so it is bounded locally: over `QITS_MIRROR_NODE_ARTIFACTS_MIRROR_MAX_BYTES` (20 GiB)
   the least recently read files are deleted, with their content types, until it holds 90 % of the
   cap — never a file being served or filled. Last read is the file's mtime, moved forward by a hit
@@ -262,9 +263,8 @@ first run after it starts.
 - **Images**: qits-artifacts' `GET /artifacts/api/inventory/digests` and qits-mirror's `GET
   /mirror/api/inventory/digests`. One file serves both upstreams, so a digest is deleted only when
   both inventories were read whole and neither names it.
-- **Mirror part** (`<artifactsDir>/mirror/<path>`: Maven Central, npmjs, the Go proxy): never
-  touched. qits-mirror's last-access eviction never sees a node's hits, and those bytes are never
-  wrong to serve.
+- **Mirror part** (`<artifactsDir>/mirror/<path>`: the picture baselines): never touched. Those bytes are
+  never wrong to serve, and the cap bounds them.
 - **Only a complete inventory deletes.** Every page is read to `next: null`; any failure, any
   non-200 (qits-artifacts answers `503` while its store is still copied from the Java service), a
   malformed page or a cursor that does not move deletes nothing for that part.

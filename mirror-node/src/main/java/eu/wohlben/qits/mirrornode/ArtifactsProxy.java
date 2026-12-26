@@ -369,11 +369,12 @@ final class ArtifactsProxy {
   }
 
   /**
-   * Serves {@code path} of {@code part} from disk when it is there, false when it is not. The file
+   * Serves {@code path} of {@code upstream} from disk when it is there, false when it is not. The file
    * is pinned from before it is looked up until it is sent, so the inventory sync (qits-3020) never
    * deletes it under a request.
    */
-  private boolean serveCached(HttpServerRequest request, String part, String path) {
+  private boolean serveCached(HttpServerRequest request, String upstream, String path) {
+    String part = ArtifactPaths.storedIn(upstream, path);
     store.pin(part, path);
     Optional<ArtifactStore.Hit> hit = store.hit(part, path);
     if (hit.isEmpty()) {
@@ -480,7 +481,8 @@ final class ArtifactsProxy {
   private record Failed(String why) implements Outcome {}
 
   /** The download, pinned for its whole length: a file being filled is never removed (qits-3020). */
-  private Outcome download(String part, String path, URI upstream) {
+  private Outcome download(String from, String path, URI upstream) {
+    String part = ArtifactPaths.storedIn(from, path);
     store.pin(part, path);
     try {
       return fill(part, path, upstream);
