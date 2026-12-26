@@ -195,6 +195,23 @@ class InventorySyncTest {
   }
 
   @Test
+  void aBaselineBlobIsKeptWhileItIsListed() throws Exception {
+    String blobs = "/artifacts/api/repositories/ci-baselines/blobs/";
+    Path listed = cached(blobs + hex('a'), OLD);
+    Path unlisted = cached(blobs + hex('b'), OLD);
+    files(JAR, blobs + hex('a'), blobs + hex('c'));
+
+    InventorySync.Outcome outcome = sync(true, null).registry();
+
+    assertNull(outcome.reason(), outcome.summary());
+    assertEquals(1, outcome.kept());
+    assertEquals(1, outcome.deleted());
+    assertTrue(Files.exists(listed));
+    assertFalse(Files.exists(unlisted));
+    assertFalse(Files.exists(typeOf(blobs + hex('b'))));
+  }
+
+  @Test
   void aChecksumIsKeptWhileTheFileItBelongsToIsListed() throws Exception {
     List<Path> kept = new ArrayList<>();
     List<Path> gone = new ArrayList<>();

@@ -5,8 +5,8 @@ platform. Workspaces, desks and agents on a target whose `gitMirror` option is o
 from it instead of crossing the node's link to qits-githost; pushes keep going to githost.
 
 A second part, **artifacts** (qits-3004), makes the same container a read-only pull-through cache
-of package reads — maven, npm and Go from qits-artifacts (`registry.qits.<d>`) —
-for builds, workspaces and CI steps on its node. Each part is switched on by
+of package reads (maven, npm and Go) and of the picture baselines of web app releases, all from
+qits-artifacts (`registry.qits.<d>`), for builds, workspaces and CI steps on its node. Each part is switched on by
 itself (`QITS_MIRROR_NODE_GIT`, `QITS_MIRROR_NODE_ARTIFACTS`); publishing never touches it.
 
 A third part, **images** (qits-3005, "the mirror-mirror"), is a read-only OCI pull-through cache in
@@ -143,7 +143,10 @@ a CI lease), e.g. `QITS_MAVEN_REPOSITORY_URL=http://<gw>:47380/artifacts/registr
 - **Only immutable files are cached**, and only from an upstream `200` to a GET
   (`ArtifactPaths`): Maven release and timestamped-snapshot files with their
   `.sha1`/`.md5`/`.sha256`/`.sha512`/`.asc`, npm tarballs (`…/-/<file>.tgz`), Go `@v/<version>.info|.mod|.zip` for a canonical
-  version only (`vX.Y.Z`, pre-release and `+incompatible` allowed, as go escapes it; qits-3308).
+  version only (`vX.Y.Z`, pre-release and `+incompatible` allowed, as go escapes it; qits-3308),
+  and picture baselines, `…/artifacts/api/repositories/ci-baselines/blobs/<sha256>` (qits-5367), which
+  are kept only when their bytes have that sha256. No other blob repository is cached: their files may
+  be large and are read once, and `registry/` has no size cap.
   Everything else is forwarded every time: `maven-metadata.xml` and its checksums, files named
   `-SNAPSHOT`, npm packuments, Go `@v/list`, `@latest`, `@v/<query>.info` (a branch, a commit or
   any other non-canonical version, whose answer moves) and `sumdb/…`, any path with a query or a `%`,

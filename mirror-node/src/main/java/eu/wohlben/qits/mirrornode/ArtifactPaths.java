@@ -2,6 +2,7 @@ package eu.wohlben.qits.mirrornode;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -16,7 +17,8 @@ import java.util.regex.Pattern;
  *
  * <p>The classifier works on the shape of the file, not on the repository prefix ({@code
  * /artifacts/maven/maven}, {@code /mirror/maven/central}, …), because the paths are forwarded
- * verbatim and a repository added upstream later must be covered without a change here.
+ * verbatim and a repository added upstream later must be covered without a change here. The one
+ * exception is {@link #BASELINE_BLOB}.
  */
 final class ArtifactPaths {
 
@@ -54,6 +56,14 @@ final class ArtifactPaths {
       Pattern.compile(
           "v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)"
               + "(-[0-9a-z!-]+(\\.[0-9a-z!-]+)*)?(\\+incompatible)?");
+
+  /**
+   * A picture baseline, named by the sha256 of its bytes. A web app's release reads thousands of
+   * them (qits-5367). It is this one repository only: the other blobs, a CI run's caches and
+   * artifacts, may be large and are read once, and the registry part of the cache has no size cap.
+   */
+  private static final Pattern BASELINE_BLOB =
+      Pattern.compile("/artifacts/api/repositories/ci-baselines/blobs/([0-9a-f]{64})");
 
   /** qits-artifacts' Go repositories on the registry part: {@code /artifacts/go/<repository>/…}. */
   static final String HOSTED_GO = "/artifacts/go/";
@@ -186,6 +196,12 @@ final class ArtifactPaths {
     return null;
   }
 
+  /** The sha256 the bytes of a picture baseline must have, null for every other path. */
+  static String baselineDigest(String path) {
+    Matcher blob = BASELINE_BLOB.matcher(path);
+    return blob.matches() ? blob.group(1) : null;
+  }
+
   /**
    * Whether an answer for {@code path} may be cached. {@code hasQuery}: any query string makes the
    * answer the upstream's to compute, so it is forwarded.
@@ -193,6 +209,9 @@ final class ArtifactPaths {
   static Kind classify(String path, boolean hasQuery) {
     if (hasQuery || path.indexOf('%') >= 0 || relayed(path)) {
       return Kind.FORWARD;
+    }
+    if (baselineDigest(path) != null) {
+      return Kind.CACHE;
     }
     List<String> segments = List.of(path.substring(1).split("/"));
     int n = segments.size();

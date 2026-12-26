@@ -869,7 +869,7 @@ final class ImageHttpServer {
     return answer.statusCode() >= 200 && answer.statusCode() < 300;
   }
 
-  private static MessageDigest sha256() {
+  static MessageDigest sha256() {
     try {
       return MessageDigest.getInstance("SHA-256");
     } catch (NoSuchAlgorithmException impossible) {

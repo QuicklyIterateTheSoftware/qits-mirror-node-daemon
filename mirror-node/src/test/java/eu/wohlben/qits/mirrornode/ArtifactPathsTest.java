@@ -99,6 +99,31 @@ class ArtifactPathsTest {
   }
 
   @Test
+  void onlyTheBlobsOfTheBaselinesRepositoryAreCached() {
+    String list = "/artifacts/api/repositories/ci-baselines/blobs";
+    String id = "0123456789abcdef".repeat(4);
+    assertEquals(CACHE, ArtifactPaths.classify(list + "/" + id, false));
+    assertEquals(FORWARD, ArtifactPaths.classify(list + "/" + id, true));
+    for (String path :
+        List.of(
+            list,
+            list + "/" + id.substring(1),
+            list + "/" + id + "0",
+            list + "/" + id.toUpperCase(java.util.Locale.ROOT),
+            list + "/g" + id.substring(1),
+            list + "/%30" + id.substring(1),
+            list + "/" + id + "/x",
+            list + "/" + id + "\n",
+            "/x" + list + "/" + id,
+            "/artifacts/api/repositories/ci-screenshots/blobs/" + id,
+            "/artifacts/api/repositories/ci-baselines-2/blobs/" + id,
+            "/artifacts/api/repositories/ci-baselines/files/" + id,
+            "/artifacts/api/inventory/files")) {
+      assertEquals(FORWARD, ArtifactPaths.classify(path, false), path);
+    }
+  }
+
+  @Test
   void traversalAbsolutePathsAndEncodedSlashesAreRefused() {
     for (String path :
         List.of(

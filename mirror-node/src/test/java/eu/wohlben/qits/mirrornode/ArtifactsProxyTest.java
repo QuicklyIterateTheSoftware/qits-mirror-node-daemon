@@ -201,6 +201,47 @@ class ArtifactsProxyTest {
     assertEquals(1, registry.hits("/artifacts/npm/npmjs/lodash/-/lodash-4.17.21.tgz"));
   }
 
+  // --- picture baselines (qits-5367) -------------------------------------------------------------
+
+  static final String BASELINES = "/artifacts/api/repositories/ci-baselines/blobs";
+
+  private static String baselineOf(byte[] body) throws Exception {
+    byte[] sha = java.security.MessageDigest.getInstance("SHA-256").digest(body);
+    return BASELINES + "/" + java.util.HexFormat.of().formatHex(sha);
+  }
+
+  @Test
+  void aBaselineBlobIsFetchedOnceAndItsJsonIsNeverRewritten() throws Exception {
+    // As a forwarded answer its tarball url would change.
+    byte[] body =
+        ("{\"dist\":{\"tarball\":\"" + registry.origin() + NPMJS_TARBALL + "\"}}")
+            .getBytes(StandardCharsets.UTF_8);
+    String blob = baselineOf(body);
+    registry.answer(blob, 200, "application/json", body);
+    for (int i = 0; i < 2; i++) {
+      HttpResponse<byte[]> answer = get("/artifacts/registry" + blob, Map.of());
+      assertEquals(200, answer.statusCode());
+      assertArrayEquals(body, answer.body());
+      assertEquals("application/json", answer.headers().firstValue("Content-Type").orElseThrow());
+    }
+    assertEquals(1, registry.hits(blob));
+
+    registry.answer(BASELINES, 200, "application/json", "[]".getBytes(StandardCharsets.UTF_8));
+    get("/artifacts/registry" + BASELINES, Map.of());
+    get("/artifacts/registry" + BASELINES, Map.of());
+    assertEquals(2, registry.hits(BASELINES), "the list is forwarded");
+  }
+
+  @Test
+  void aBaselineBlobWithOtherBytesThanItsNameSaysIsNotKept() throws Exception {
+    byte[] picture = "a picture".getBytes(StandardCharsets.UTF_8);
+    String blob = baselineOf(picture);
+    registry.answer(blob, 200, "image/png", "a pixture".getBytes(StandardCharsets.UTF_8));
+    assertEquals(502, get("/artifacts/registry" + blob, Map.of()).statusCode());
+    registry.answer(blob, 200, "image/png", picture);
+    assertArrayEquals(picture, get("/artifacts/registry" + blob, Map.of()).body());
+  }
+
   // --- npm lockfile paths (qits-3294) ------------------------------------------------------------
 
   static final String NPMJS_TARBALL = "/artifacts/npm/npmjs/is-number/-/is-number-7.0.0.tgz";

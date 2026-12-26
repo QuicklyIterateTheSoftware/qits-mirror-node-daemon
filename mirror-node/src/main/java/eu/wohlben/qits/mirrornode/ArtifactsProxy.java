@@ -16,8 +16,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -520,12 +523,18 @@ final class ArtifactsProxy {
         LOG.warnf("artifacts: %s%s cannot be stored (%s); forwarding", part, path, e.getMessage());
         return new Uncached();
       }
+      String digest = ArtifactPaths.baselineDigest(path);
+      MessageDigest sha = ImageHttpServer.sha256();
       long written;
       try (OutputStream out = Files.newOutputStream(temporary)) {
-        written = copy(body, out);
+        written = copy(body, digest == null ? out : new DigestOutputStream(out, sha));
       }
       if (expected >= 0 && written != expected) {
         throw new IOException("the upstream sent " + written + " of " + expected + " bytes");
+      }
+      String got = HexFormat.of().formatHex(sha.digest());
+      if (digest != null && !got.equals(digest)) {
+        throw new IOException("the upstream sent bytes whose sha256 is " + got);
       }
       store.commit(part, path, temporary, contentType);
       temporary = null;
